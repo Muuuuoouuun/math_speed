@@ -309,8 +309,8 @@ void main() {
     await _settle(tester);
     await _startRound(tester);
 
-    await tester.ensureVisible(find.text('넘기기 −2초'));
-    await tester.tap(find.text('넘기기 −2초'));
+    await tester.ensureVisible(find.text('넘기기 -2초'));
+    await tester.tap(find.text('넘기기 -2초'));
     await _settle(tester);
     await _scrollToTop(tester);
     await _reveal(tester, find.text('넘겼어요'));
@@ -332,8 +332,8 @@ void main() {
       await _typeAnswer(tester, '${_visibleAnswer(tester)}');
       await tester.pump(const Duration(milliseconds: 300));
       await _settle(tester);
-      await tester.ensureVisible(find.text('넘기기 −2초'));
-      await tester.tap(find.text('넘기기 −2초'));
+      await tester.ensureVisible(find.text('넘기기 -2초'));
+      await tester.tap(find.text('넘기기 -2초'));
       await _settle(tester);
 
       clock.advance(const Duration(seconds: 90));

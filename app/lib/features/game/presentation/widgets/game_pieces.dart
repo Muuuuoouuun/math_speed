@@ -470,7 +470,7 @@ class ComboChip extends StatelessWidget {
   }
 }
 
-/// 시계 옆에 잠깐 떠올랐다 사라지는 "+1.7초" / "−2초" 표시.
+/// 시계 옆에 잠깐 떠올랐다 사라지는 "+1.7초" / "-2초" 표시.
 class TimeDeltaPopup extends StatelessWidget {
   const TimeDeltaPopup({
     required this.deltaMs,
@@ -489,7 +489,7 @@ class TimeDeltaPopup extends StatelessWidget {
     final gain = deltaMs > 0;
     final tint = gain ? (boosted ? AppPalette.apricot : AppPalette.mint) : AppPalette.blush;
     final seconds = (deltaMs.abs() / 1000).toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '');
-    final text = '${gain ? '+' : '−'}$seconds초';
+    final text = '${gain ? '+' : '-'}$seconds초';
 
     return IgnorePointer(
       child: TweenAnimationBuilder<double>(

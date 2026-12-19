@@ -686,7 +686,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
                 minimumSize: const Size(0, 52),
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 16),
               ),
-              child: const Text('넘기기 −${PracticeRules.passPenaltyMs ~/ 1000}초'),
+              child: const Text('넘기기 -${PracticeRules.passPenaltyMs ~/ 1000}초'),
             ),
             const SizedBox(width: AppSpacing.xs),
             Expanded(
@@ -749,7 +749,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
         trailing: correct
             ? '${_controller.currentCombo}연속'
             : (_controller.lastWasPass
-                ? '−${PracticeRules.passPenaltyMs ~/ 1000}초'
+                ? '-${PracticeRules.passPenaltyMs ~/ 1000}초'
                 : (_controller.lastSubmittedAnswer.isEmpty ? '-' : _controller.lastSubmittedAnswer)),
         stampText: !correct && _controller.lastWasPass ? '패스' : null,
       ),
