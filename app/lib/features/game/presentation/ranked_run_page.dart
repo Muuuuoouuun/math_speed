@@ -433,7 +433,7 @@ class _RankedRunPageState extends State<RankedRunPage> {
         title: correct ? '잘했어요!' : '아쉬워요',
         body: correct
             ? '${_controller.localCorrectCount}문제째 맞혔어요'
-            : '정답은 ${_controller.lastExpectedAnswer ?? '-'}였어요',
+            : '정답은 ${_controller.lastExpectedAnswer == null ? '-' : wasAnswer(_controller.lastExpectedAnswer!)}',
         trailing: correct
             ? '${_controller.localCombo}연속'
             : (_controller.lastSubmittedAnswer.isEmpty

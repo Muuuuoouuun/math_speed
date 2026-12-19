@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/widgets/paper_card.dart';
 import '../../domain/game_mode.dart';
+import '../../domain/practice_rules.dart';
 
 /// 시작 화면에서 고르는 난이도 카드.
 ///
@@ -13,6 +14,7 @@ class ModeCard extends StatelessWidget {
     required this.accent,
     required this.selected,
     required this.onTap,
+    this.bestScore,
     super.key,
   });
 
@@ -20,6 +22,9 @@ class ModeCard extends StatelessWidget {
   final Color accent;
   final bool selected;
   final VoidCallback onTap;
+
+  /// 이 난이도의 연습 최고 점수. 아직 없으면 null.
+  final int? bestScore;
 
   @override
   Widget build(BuildContext context) {
@@ -68,6 +73,28 @@ class ModeCard extends StatelessWidget {
                         Text(config.label, style: theme.textTheme.titleLarge),
                         const SizedBox(height: 3),
                         Text(config.description, style: theme.textTheme.bodyMedium),
+                        if ((bestScore ?? 0) > 0) ...<Widget>[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: <Widget>[
+                              Icon(
+                                Icons.emoji_events_rounded,
+                                size: 14,
+                                color: Color.lerp(accent, AppPalette.ink, 0.25),
+                              ),
+                              const SizedBox(width: 3),
+                              Flexible(
+                                child: Text(
+                                  '최고 ${formatThousands(bestScore!)}점',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: Color.lerp(accent, AppPalette.ink, 0.35),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -144,6 +171,7 @@ class FeedbackStamp extends StatelessWidget {
     required this.title,
     required this.body,
     required this.trailing,
+    this.stampText,
     super.key,
   });
 
@@ -151,6 +179,9 @@ class FeedbackStamp extends StatelessWidget {
   final String title;
   final String body;
   final String trailing;
+
+  /// 도장 안 글자. 비우면 정답/다시를 씁니다.
+  final String? stampText;
 
   @override
   Widget build(BuildContext context) {
@@ -178,7 +209,7 @@ class FeedbackStamp extends StatelessWidget {
                 border: Border.all(color: accent, width: 2.2),
               ),
               child: Text(
-                tone == FeedbackTone.success ? '정답' : '다시',
+                stampText ?? (tone == FeedbackTone.success ? '정답' : '다시'),
                 style: TextStyle(
                   color: Color.lerp(accent, AppPalette.ink, 0.35),
                   fontWeight: FontWeight.w800,
@@ -352,4 +383,296 @@ class SectionHeading extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 1234567 → "1,234,567".
+String formatThousands(int value) {
+  final negative = value < 0;
+  final digits = value.abs().toString();
+  final buffer = StringBuffer(negative ? '-' : '');
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write(',');
+    buffer.write(digits[i]);
+  }
+  return buffer.toString();
+}
+
+/// 플레이 중 연속 정답을 보여 주는 칩.
+///
+/// 5연속부터는 불꽃 아이콘과 회복 배율이 함께 붙어서, 지금 흐름을 끊지
+/// 않는 게 왜 이득인지 한눈에 보이게 합니다.
+class ComboChip extends StatelessWidget {
+  const ComboChip({
+    required this.combo,
+    required this.fireLevel,
+    required this.multiplier,
+    super.key,
+  });
+
+  final int combo;
+
+  /// 0: 보통, 1: 불꽃, 2: 센 불꽃.
+  final int fireLevel;
+
+  /// 다음 정답에 적용될 회복 배율.
+  final double multiplier;
+
+  @override
+  Widget build(BuildContext context) {
+    final onFire = fireLevel > 0;
+    final tint = switch (fireLevel) {
+      0 => AppPalette.gold,
+      1 => AppPalette.apricot,
+      _ => AppPalette.blush,
+    };
+    final label = onFire ? '$combo연속 ×${_formatMultiplier(multiplier)}' : '$combo연속';
+
+    return TweenAnimationBuilder<double>(
+      key: ValueKey<int>(combo),
+      tween: Tween<double>(begin: 1.18, end: 1),
+      duration: AppDuration.base,
+      curve: Curves.easeOutBack,
+      builder: (context, scale, child) => Transform.scale(scale: scale, child: child),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: tint.withValues(alpha: onFire ? 0.24 : 0.16),
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(color: tint.withValues(alpha: onFire ? 0.85 : 0.5), width: onFire ? 1.6 : 1),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (onFire) ...<Widget>[
+              Icon(Icons.local_fire_department_rounded, size: 15, color: Color.lerp(tint, AppPalette.ink, 0.2)),
+              const SizedBox(width: 3),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color.lerp(tint, AppPalette.ink, 0.35),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _formatMultiplier(double value) {
+    final text = value.toStringAsFixed(2);
+    return text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+  }
+}
+
+/// 시계 옆에 잠깐 떠올랐다 사라지는 "+1.7초" / "−2초" 표시.
+class TimeDeltaPopup extends StatelessWidget {
+  const TimeDeltaPopup({
+    required this.deltaMs,
+    this.boosted = false,
+    super.key,
+  });
+
+  final int deltaMs;
+
+  /// 불꽃 배율이 붙은 회복이면 색을 더 진하게 합니다.
+  final bool boosted;
+
+  @override
+  Widget build(BuildContext context) {
+    if (deltaMs == 0) return const SizedBox.shrink();
+    final gain = deltaMs > 0;
+    final tint = gain ? (boosted ? AppPalette.apricot : AppPalette.mint) : AppPalette.blush;
+    final seconds = (deltaMs.abs() / 1000).toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '');
+    final text = '${gain ? '+' : '−'}$seconds초';
+
+    return IgnorePointer(
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 900),
+        curve: Curves.easeOutCubic,
+        builder: (context, t, child) {
+          // 앞의 30%는 튀어 오르고, 뒤의 40%에서 사라집니다.
+          final opacity = t < 0.6 ? 1.0 : (1 - ((t - 0.6) / 0.4)).clamp(0.0, 1.0);
+          return Opacity(
+            opacity: opacity,
+            child: Transform.translate(offset: Offset(0, -18 * t), child: child),
+          );
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: AppPalette.card,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            border: Border.all(color: tint, width: 1.6),
+            boxShadow: const <BoxShadow>[
+              BoxShadow(color: AppPalette.shadow, blurRadius: 8, offset: Offset(0, 3)),
+            ],
+          ),
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: Color.lerp(tint, AppPalette.ink, 0.3),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 결과 화면의 "최고 기록" 도장.
+class NewBestStamp extends StatelessWidget {
+  const NewBestStamp({this.previousScore, super.key});
+
+  /// 넘어선 이전 기록. 첫 기록이면 null.
+  final int? previousScore;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final previous = previousScore;
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 1.6, end: 1),
+      duration: AppDuration.stamp,
+      curve: Curves.elasticOut,
+      builder: (context, scale, child) => Transform.scale(scale: scale, child: child),
+      child: Transform.rotate(
+        angle: -0.05,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs),
+          decoration: BoxDecoration(
+            color: AppPalette.gold.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            border: Border.all(color: AppPalette.gold, width: 2),
+          ),
+          child: Column(
+            children: <Widget>[
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const Icon(Icons.emoji_events_rounded, size: 18, color: AppPalette.gold),
+                  const SizedBox(width: AppSpacing.xxs),
+                  Text(
+                    previous == null ? '첫 기록이에요!' : '최고 기록 경신!',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: Color.lerp(AppPalette.gold, AppPalette.ink, 0.4),
+                    ),
+                  ),
+                ],
+              ),
+              if (previous != null)
+                Text('지난 최고 ${formatThousands(previous)}점', style: theme.textTheme.labelSmall),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 결과 화면의 "다시 볼 문제" 목록.
+///
+/// 틀린 문제는 내가 쓴 답에 취소선을 긋고 정답을 옆에 적어, 채점된 연습장처럼
+/// 보이게 합니다.
+class MissedProblemList extends StatelessWidget {
+  const MissedProblemList({
+    required this.items,
+    this.maxItems = 8,
+    super.key,
+  });
+
+  final List<MissedProblem> items;
+  final int maxItems;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final shown = items.take(maxItems).toList();
+    final hidden = items.length - shown.length;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs),
+      decoration: BoxDecoration(
+        color: AppPalette.card,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(color: AppPalette.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (var i = 0; i < shown.length; i++)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+              decoration: BoxDecoration(
+                border: i == shown.length - 1 && hidden <= 0
+                    ? null
+                    : const Border(bottom: BorderSide(color: AppPalette.rule)),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '${shown[i].prompt} =',
+                        style: theme.textTheme.titleMedium?.copyWith(color: AppPalette.ink),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  if (shown[i].passed)
+                    Text('넘김', style: theme.textTheme.labelSmall?.copyWith(color: AppPalette.muted))
+                  else
+                    Text(
+                      shown[i].submitted!,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: AppPalette.muted,
+                        decoration: TextDecoration.lineThrough,
+                        decorationColor: AppPalette.blush,
+                        decorationThickness: 2,
+                      ),
+                    ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Text(
+                    '${shown[i].expected}',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      color: Color.lerp(AppPalette.blush, AppPalette.ink, 0.35),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (hidden > 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+              child: Text(
+                '외 $hidden문제',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelSmall,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 숫자 뒤에 붙는 "이었어요/였어요"를 고릅니다.
+///
+/// 읽을 때 받침으로 끝나는 숫자(0 영, 1 일, 3 삼, 6 육, 7 칠, 8 팔, 그리고
+/// 10·100·1000처럼 0으로 끝나는 십·백·천)는 "이었어요", 나머지는 "였어요".
+String wasAnswer(int value) {
+  final last = value.abs() % 10;
+  const withBatchim = <int>{0, 1, 3, 6, 7, 8};
+  return '$value${withBatchim.contains(last) ? '이었어요' : '였어요'}';
 }

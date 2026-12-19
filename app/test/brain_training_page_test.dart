@@ -1,5 +1,7 @@
 import 'package:brain_math/core/bootstrap/app_environment.dart';
 import 'package:brain_math/core/theme/app_theme.dart';
+import 'package:brain_math/features/game/data/practice_record_store.dart';
+import 'package:brain_math/features/game/domain/game_mode.dart';
 import 'package:brain_math/features/game/presentation/brain_training_page.dart';
 import 'package:brain_math/features/profile/domain/player_profile.dart';
 import 'package:flutter/material.dart';
@@ -21,15 +23,41 @@ class _FakeClock {
   void advance(Duration duration) => value = value.add(duration);
 }
 
-Widget _app({bool online = false, PlayerProfile? profile, _FakeClock? clock}) {
+Widget _app({
+  bool online = false,
+  PlayerProfile? profile,
+  _FakeClock? clock,
+  PracticeRecordStore? store,
+}) {
   return MaterialApp(
     theme: AppTheme.light(),
     home: BrainTrainingPage(
       environment: AppEnvironment(firebaseReady: online),
       profile: profile,
       clock: clock?.call,
+      recordStore: store ?? InMemoryPracticeRecordStore(),
     ),
   );
+}
+
+/// 화면에 보이는 문제("7 + 5" 같은 단순계산)를 읽어 정답을 계산합니다.
+int _visibleAnswer(WidgetTester tester) {
+  final pattern = RegExp(r'^(\d+) ([+-]) (\d+)$');
+  for (final widget in tester.widgetList<Text>(find.byType(Text))) {
+    final match = pattern.firstMatch(widget.data ?? '');
+    if (match == null) continue;
+    final a = int.parse(match.group(1)!);
+    final b = int.parse(match.group(3)!);
+    return match.group(2) == '+' ? a + b : a - b;
+  }
+  throw StateError('문제를 찾지 못했어요');
+}
+
+Future<void> _typeAnswer(WidgetTester tester, String value) async {
+  final field = find.byType(TextField);
+  await tester.ensureVisible(field);
+  await tester.enterText(field, value);
+  await tester.pump();
 }
 
 const PlayerProfile _profile = PlayerProfile(
@@ -171,7 +199,7 @@ void main() {
     await _settle(tester);
 
     await _reveal(tester, find.text('랭크전'));
-    expect(find.text('지금은 오프라인이라 랭크전을 열 수 없어요.'), findsOneWidget);
+    await _reveal(tester, find.text('지금은 오프라인이라 랭크전을 열 수 없어요.'));
     expect(find.text('랭크전 들어가기'), findsNothing);
 
     await _unmount(tester);
@@ -236,6 +264,116 @@ void main() {
     await _settle(tester);
 
     expect(find.text('남은 시간'), findsOneWidget);
+
+    await _unmount(tester);
+  });
+
+  testWidgets('정답을 쓰면 버튼을 누르지 않아도 넘어간다', (tester) async {
+    await _setScreen(tester, const Size(430, 932));
+    await tester.pumpWidget(_app());
+    await _settle(tester);
+    await _startRound(tester);
+
+    await _typeAnswer(tester, '${_visibleAnswer(tester)}');
+    expect(find.text('잘했어요!'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 300));
+    await _settle(tester);
+    expect(find.text('잘했어요!'), findsOneWidget);
+
+    await _unmount(tester);
+  });
+
+  testWidgets('틀린 답은 자동으로 채점하지 않는다', (tester) async {
+    await _setScreen(tester, const Size(430, 932));
+    await tester.pumpWidget(_app());
+    await _settle(tester);
+    await _startRound(tester);
+
+    await _typeAnswer(tester, '${_visibleAnswer(tester) + 1}');
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('아쉬워요'), findsNothing);
+
+    await tester.ensureVisible(find.text('정답 확인'));
+    await tester.tap(find.text('정답 확인'));
+    await _settle(tester);
+    await _scrollToTop(tester);
+    await _reveal(tester, find.text('아쉬워요'));
+
+    await _unmount(tester);
+  });
+
+  testWidgets('넘기기를 누르면 넘긴 문제로 표시된다', (tester) async {
+    await _setScreen(tester, const Size(430, 932));
+    await tester.pumpWidget(_app());
+    await _settle(tester);
+    await _startRound(tester);
+
+    await tester.ensureVisible(find.text('넘기기 −2초'));
+    await tester.tap(find.text('넘기기 −2초'));
+    await _settle(tester);
+    await _scrollToTop(tester);
+    await _reveal(tester, find.text('넘겼어요'));
+
+    await _unmount(tester);
+  });
+
+  for (final size in _screens) {
+    testWidgets('${size.width.toInt()}x${size.height.toInt()} 첫 기록과 다시 볼 문제가 결과에 나온다',
+        (tester) async {
+      await _setScreen(tester, size);
+      final clock = _FakeClock();
+      final store = InMemoryPracticeRecordStore();
+      await tester.pumpWidget(_app(clock: clock, store: store));
+      await _settle(tester);
+      await _startRound(tester);
+
+      // 한 문제는 맞히고, 한 문제는 넘깁니다.
+      await _typeAnswer(tester, '${_visibleAnswer(tester)}');
+      await tester.pump(const Duration(milliseconds: 300));
+      await _settle(tester);
+      await tester.ensureVisible(find.text('넘기기 −2초'));
+      await tester.tap(find.text('넘기기 −2초'));
+      await _settle(tester);
+
+      clock.advance(const Duration(seconds: 90));
+      await tester.pump(const Duration(milliseconds: 100));
+      await _settle(tester);
+
+      await _reveal(tester, find.text('첫 기록이에요!'));
+      await _reveal(tester, find.text('다시 볼 문제'));
+      await _reveal(tester, find.text('넘김'));
+
+      final saved = await store.loadAll();
+      expect(saved.values.single.brainScore, greaterThan(0));
+
+      // 시작 화면으로 돌아가면 난이도 카드에 최고 기록이 붙습니다.
+      await _reveal(tester, find.text('난이도 다시 고르기'));
+      await tester.tap(find.text('난이도 다시 고르기'));
+      await _settle(tester);
+      await _reveal(tester, find.textContaining('최고 '));
+
+      await _unmount(tester);
+    });
+  }
+
+  testWidgets('기록을 넘지 못하면 지난 최고 점수를 보여 준다', (tester) async {
+    await _setScreen(tester, const Size(430, 932));
+    final clock = _FakeClock();
+    final store = InMemoryPracticeRecordStore(<GameMode, PracticeBest>{
+      GameMode.simpleCalculation: const PracticeBest(brainScore: 99999, correctCount: 80, comboMax: 40),
+    });
+    await tester.pumpWidget(_app(clock: clock, store: store));
+    await _settle(tester);
+    await _reveal(tester, find.text('최고 99,999점'));
+    await _startRound(tester);
+
+    clock.advance(const Duration(seconds: 90));
+    await tester.pump(const Duration(milliseconds: 100));
+    await _settle(tester);
+
+    await _reveal(tester, find.text('최고 기록 99,999'));
+    expect(find.text('최고 기록 경신!'), findsNothing);
 
     await _unmount(tester);
   });

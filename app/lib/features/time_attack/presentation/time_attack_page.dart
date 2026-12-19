@@ -8,6 +8,7 @@ import '../../../core/widgets/paper_backdrop.dart';
 import '../../../core/widgets/paper_card.dart';
 import '../../ink/application/digital_ink_service.dart';
 import '../../ink/domain/ink_models.dart';
+import '../../game/presentation/widgets/game_pieces.dart' show wasAnswer;
 import '../../ink/presentation/ink_canvas.dart';
 import '../application/time_attack_session_controller.dart';
 import '../data/leaderboard_repository.dart';
@@ -223,7 +224,7 @@ class _TimeAttackPageState extends State<TimeAttackPage> {
                             if (_controller.lastAttemptCorrect != null)
                               Text(_controller.lastAttemptCorrect!
                                   ? '정답! +${(_controller.lastBonusAwardedMs / 1000).toStringAsFixed(1)}초'
-                                  : '정답은 ${_controller.lastExpectedAnswer}였어요. 다음 문제에 도전해요.'),
+                                  : '정답은 ${_controller.lastExpectedAnswer == null ? '-' : wasAnswer(_controller.lastExpectedAnswer!)}. 다음 문제에 도전해요.'),
                           ],
                         ),
                       ),

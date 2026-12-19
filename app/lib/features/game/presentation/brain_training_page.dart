@@ -15,7 +15,9 @@ import '../../profile/domain/player_profile.dart';
 import '../../profile/domain/profile_catalog.dart';
 import '../../time_attack/presentation/time_attack_page.dart';
 import '../application/game_session_controller.dart';
+import '../data/practice_record_store.dart';
 import '../domain/game_mode.dart';
+import '../domain/practice_rules.dart';
 import 'ranked_run_page.dart';
 import 'widgets/game_pieces.dart';
 import 'widgets/timer_gauge.dart';
@@ -26,6 +28,7 @@ class BrainTrainingPage extends StatefulWidget {
     this.profile,
     this.onProfileUpdated,
     this.clock,
+    this.recordStore,
     super.key,
   });
 
@@ -36,17 +39,32 @@ class BrainTrainingPage extends StatefulWidget {
   /// 테스트에서 시간을 흘려보내기 위한 자리. 비워 두면 실제 시계를 씁니다.
   final DateTime Function()? clock;
 
+  /// 난이도별 최고 기록 저장소. 비워 두면 기기 저장소를 씁니다.
+  final PracticeRecordStore? recordStore;
+
   @override
   State<BrainTrainingPage> createState() => _BrainTrainingPageState();
 }
 
 class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProviderStateMixin {
-  late final GameSessionController _controller = GameSessionController(clock: widget.clock);
+  late final GameSessionController _controller = GameSessionController(
+    clock: widget.clock,
+    onRoundFinished: _handleRoundFinished,
+  );
+  late final PracticeRecordStore _recordStore = widget.recordStore ?? DevicePracticeRecordStore();
   final DigitalInkService _digitalInkService = DigitalInkService(languageCode: 'ko');
   final TextEditingController _fallbackController = TextEditingController();
 
   Timer? _recognitionDebounce;
   Timer? _countdownTimer;
+  Timer? _autoSubmitTimer;
+
+  /// 난이도별 최고 기록.
+  Map<GameMode, PracticeBest> _bests = <GameMode, PracticeBest>{};
+
+  /// 방금 끝난 판이 최고 기록을 넘었는지, 그 전 기록은 얼마였는지.
+  bool _lastRoundNewBest = false;
+  PracticeBest _previousBest = PracticeBest.none;
 
   /// 되돌리기를 누른 횟수. 캔버스는 이 값이 바뀔 때 마지막 획을 지웁니다.
   int _undoRevision = 0;
@@ -74,6 +92,31 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
       duration: const Duration(milliseconds: 900),
     )..repeat(reverse: true);
     unawaited(_warmupModel());
+    unawaited(_loadBests());
+  }
+
+  Future<void> _loadBests() async {
+    final loaded = await _recordStore.loadAll();
+    if (!mounted) return;
+    setState(() => _bests = loaded);
+  }
+
+  void _handleRoundFinished(GameSessionController controller) {
+    _autoSubmitTimer?.cancel();
+    final score = controller.scoreBreakdown;
+    final previous = _bests[controller.gameMode] ?? PracticeBest.none;
+    _previousBest = previous;
+    _lastRoundNewBest = score.brainScore > previous.brainScore;
+    if (_lastRoundNewBest) {
+      final best = PracticeBest(
+        brainScore: score.brainScore,
+        correctCount: score.correctCount,
+        comboMax: score.comboMax,
+      );
+      _bests = <GameMode, PracticeBest>{..._bests, controller.gameMode: best};
+      unawaited(_recordStore.save(controller.gameMode, best));
+      unawaited(HapticFeedback.heavyImpact());
+    }
   }
 
   Future<void> _warmupModel() async {
@@ -88,6 +131,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
   void dispose() {
     _recognitionDebounce?.cancel();
     _countdownTimer?.cancel();
+    _autoSubmitTimer?.cancel();
     _sparkleController.dispose();
     _pulseController.dispose();
     _fallbackController.dispose();
@@ -115,7 +159,33 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
       );
       if (!mounted || preview == null) return;
       _controller.updateRecognitionPreview(preview.text);
+      _scheduleAutoSubmit();
     });
+  }
+
+  /// 쓴 답이 정답과 같으면 버튼을 누르지 않아도 잠시 뒤 넘어갑니다.
+  /// 그 사이 손글씨가 바뀌어 정답이 아니게 되면 취소합니다.
+  void _scheduleAutoSubmit() {
+    _autoSubmitTimer?.cancel();
+    if (!_controller.inputMatchesAnswer) return;
+    final problem = _controller.currentProblem;
+    _autoSubmitTimer = Timer(PracticeRules.autoSubmitDelay, () {
+      if (!mounted) return;
+      if (!identical(problem, _controller.currentProblem) || !_controller.inputMatchesAnswer) return;
+      _submitCurrentProblem();
+    });
+  }
+
+  void _handleManualChanged(String value) {
+    _controller.updateManualFallback(value);
+    _scheduleAutoSubmit();
+  }
+
+  void _passCurrentProblem() {
+    _autoSubmitTimer?.cancel();
+    if (!_controller.passCurrentProblem()) return;
+    _fallbackController.clear();
+    unawaited(HapticFeedback.lightImpact());
   }
 
   void _startCountdown() {
@@ -138,6 +208,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
   }
 
   void _submitCurrentProblem() {
+    _autoSubmitTimer?.cancel();
     final submitted = _controller.submitCurrentProblem();
     if (!submitted) return;
 
@@ -178,6 +249,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
 
   void _quitToReady() {
     _countdownTimer?.cancel();
+    _autoSubmitTimer?.cancel();
     _fallbackController.clear();
     setState(() => _countdown = null);
     _controller.returnToReady();
@@ -282,8 +354,8 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
                 alignment: WrapAlignment.center,
                 children: <Widget>[
                   PaperChip(label: '맞히면 시간 회복'),
-                  PaperChip(label: '연속 정답 보너스'),
-                  PaperChip(label: '손글씨 그대로 채점'),
+                  PaperChip(label: '5연속부터 불꽃'),
+                  PaperChip(label: '맞게 쓰면 바로 다음'),
                 ],
               ),
             ],
@@ -301,6 +373,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
               config: config,
               accent: crayon,
               selected: _controller.gameMode == config.mode,
+              bestScore: _bests[config.mode]?.brainScore,
               onTap: () {
                 unawaited(HapticFeedback.selectionClick());
                 _controller.setGameMode(config.mode);
@@ -324,6 +397,9 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
             children: <Widget>[
               NoteLine(text: '시간이 0이 되면 그 판은 끝나요.'),
               NoteLine(text: '정답을 맞힐 때마다 시간이 조금씩 돌아와요.'),
+              NoteLine(text: '맞게 쓰면 버튼을 누르지 않아도 바로 넘어가요.'),
+              NoteLine(text: '5연속부터 불꽃! 돌아오는 시간이 늘어나요.'),
+              NoteLine(text: '막히면 넘기기. 대신 2초가 줄어요.'),
               NoteLine(text: '속도와 정확도를 함께 봐서 등급을 매겨요.'),
             ],
           ),
@@ -419,16 +495,25 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
       children: <Widget>[
         Row(
           children: <Widget>[
-            PaperChip(label: _controller.gameModeConfig.label, color: accent, filled: true),
-            if (_controller.currentCombo >= 2) ...<Widget>[
-              const SizedBox(width: AppSpacing.xxs),
-              PaperChip(
-                label: '${_controller.currentCombo}연속',
-                color: AppPalette.gold,
-                filled: true,
+            // 왼쪽 칩 묶음이 남는 폭을 전부 씁니다. Spacer와 나눠 가지면
+            // 연속 정답 칩이 반쯤에서 잘립니다.
+            Expanded(
+              child: Row(
+                children: <Widget>[
+                  PaperChip(label: _controller.gameModeConfig.label, color: accent, filled: true),
+                  if (_controller.currentCombo >= 2) ...<Widget>[
+                    const SizedBox(width: AppSpacing.xxs),
+                    Flexible(
+                      child: ComboChip(
+                        combo: _controller.currentCombo,
+                        fireLevel: _controller.fireLevel,
+                        multiplier: _controller.nextBonusMultiplier,
+                      ),
+                    ),
+                  ],
+                ],
               ),
-            ],
-            const Spacer(),
+            ),
             TextButton.icon(
               onPressed: _quitToReady,
               icon: const Icon(Icons.close_rounded, size: 18),
@@ -444,11 +529,29 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
             animation: _pulseController,
             builder: (context, _) {
               final pulse = ratio < 0.25 ? _pulseController.value : 0.0;
-              return TimerGauge(
-                ratio: ratio,
-                timeText: _controller.formatTimeLeft(),
-                color: urgency,
-                pulse: pulse,
+              return Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.center,
+                children: <Widget>[
+                  TimerGauge(
+                    ratio: ratio,
+                    timeText: _controller.formatTimeLeft(),
+                    color: urgency,
+                    pulse: pulse,
+                  ),
+                  if (_controller.lastAttemptCorrect != null)
+                    Positioned(
+                      top: -4,
+                      right: -34,
+                      child: TimeDeltaPopup(
+                        key: ValueKey<int>(_controller.attemptCount),
+                        deltaMs: _controller.lastAttemptCorrect!
+                            ? _controller.lastBonusAwardedMs
+                            : (_controller.lastWasPass ? -PracticeRules.passPenaltyMs : 0),
+                        boosted: _controller.lastBonusMultiplier > 1,
+                      ),
+                    ),
+                ],
               );
             },
           ),
@@ -562,7 +665,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
                         hintText: '직접 입력',
                         contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 17),
                       ),
-                      onChanged: _controller.updateManualFallback,
+                      onChanged: _handleManualChanged,
                       onSubmitted: (_) => _submitCurrentProblem(),
                     ),
                   ),
@@ -573,10 +676,27 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
         ),
         const SizedBox(height: AppSpacing.md),
 
-        FilledButton(
-          onPressed: _submitCurrentProblem,
-          style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
-          child: const Text('정답 확인'),
+        Row(
+          children: <Widget>[
+            OutlinedButton(
+              onPressed: _passCurrentProblem,
+              // 테마의 버튼은 가로를 꽉 채우게 잡혀 있어서, 한 줄에 둘을 놓으려면
+              // 이 버튼만 내용 폭으로 줄입니다.
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 52),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 16),
+              ),
+              child: const Text('넘기기 −${PracticeRules.passPenaltyMs ~/ 1000}초'),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: FilledButton(
+                onPressed: _submitCurrentProblem,
+                style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
+                child: const Text('정답 확인'),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: AppSpacing.lg),
 
@@ -620,15 +740,25 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
       child: FeedbackStamp(
         key: ValueKey<int>(_controller.attemptCount),
         tone: correct ? FeedbackTone.success : FeedbackTone.retry,
-        title: correct ? '잘했어요!' : '아쉬워요',
+        title: correct
+            ? (_controller.lastBonusMultiplier > 1 ? '불꽃 정답!' : '잘했어요!')
+            : (_controller.lastWasPass ? '넘겼어요' : '아쉬워요'),
         body: correct
             ? '+${(_controller.lastBonusAwardedMs / 1000).toStringAsFixed(1)}초를 돌려받았어요'
-            : '정답은 ${_controller.lastExpectedAnswer ?? '-'}였어요',
+            : '정답은 ${_expectedText()}',
         trailing: correct
             ? '${_controller.currentCombo}연속'
-            : (_controller.lastSubmittedAnswer.isEmpty ? '-' : _controller.lastSubmittedAnswer),
+            : (_controller.lastWasPass
+                ? '−${PracticeRules.passPenaltyMs ~/ 1000}초'
+                : (_controller.lastSubmittedAnswer.isEmpty ? '-' : _controller.lastSubmittedAnswer)),
+        stampText: !correct && _controller.lastWasPass ? '패스' : null,
       ),
     );
+  }
+
+  String _expectedText() {
+    final expected = _controller.lastExpectedAnswer;
+    return expected == null ? '-' : wasAnswer(expected);
   }
 
   // --------------------------------------------------------------- 결과 화면
@@ -676,6 +806,10 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
                 style: theme.textTheme.bodyLarge?.copyWith(color: AppPalette.graphite),
               ),
               const SizedBox(height: AppSpacing.lg),
+              if (_lastRoundNewBest) ...<Widget>[
+                NewBestStamp(previousScore: _previousBest.isEmpty ? null : _previousBest.brainScore),
+                const SizedBox(height: AppSpacing.sm),
+              ],
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
@@ -692,6 +826,13 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
                       _formatScore(score.brainScore),
                       style: theme.textTheme.headlineMedium?.copyWith(fontSize: 34),
                     ),
+                    if (!_lastRoundNewBest && !_previousBest.isEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        '최고 기록 ${_formatScore(_previousBest.brainScore)}',
+                        style: theme.textTheme.labelSmall,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -716,6 +857,15 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
             ),
           ],
         ),
+        if (_controller.missedProblems.isNotEmpty) ...<Widget>[
+          const SizedBox(height: AppSpacing.lg),
+          const SectionHeading(label: 'REVIEW', title: '다시 볼 문제', accent: AppPalette.blush),
+          const SizedBox(height: AppSpacing.sm),
+          MissedProblemList(
+            items: _controller.missedProblems,
+            maxItems: PracticeRules.maxReviewItems,
+          ),
+        ],
         const SizedBox(height: AppSpacing.xl),
 
         FilledButton(

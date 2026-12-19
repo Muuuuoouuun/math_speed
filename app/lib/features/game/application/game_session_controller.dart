@@ -9,6 +9,7 @@ import '../domain/brain_score.dart';
 import '../domain/game_mode.dart';
 import '../domain/math_problem.dart';
 import '../domain/performance_grade.dart';
+import '../domain/practice_rules.dart';
 import '../domain/problem_generator.dart';
 
 /// 한 판의 진행 단계.
@@ -22,6 +23,7 @@ class GameSessionController extends ChangeNotifier {
     BrainScoreCalculator? brainScoreCalculator,
     PerformanceGrader? performanceGrader,
     DateTime Function()? clock,
+    this.onRoundFinished,
   })  : _problemGenerator = problemGenerator ?? const ProblemGenerator(),
         _brainScoreCalculator = brainScoreCalculator ?? const BrainScoreCalculator(),
         _performanceGrader = performanceGrader ?? const PerformanceGrader(),
@@ -38,6 +40,9 @@ class GameSessionController extends ChangeNotifier {
   /// 테스트에서는 가짜 시계를 넣어 시간을 마음대로 흘려보냅니다.
   final DateTime Function() _now;
 
+  /// 판이 끝나는 순간 한 번 불립니다. 최고 기록 저장에 씁니다.
+  final void Function(GameSessionController controller)? onRoundFinished;
+
   GameMode _gameMode = GameMode.simpleCalculation;
   int _seed = 0;
   int _clearRevision = 0;
@@ -50,6 +55,10 @@ class GameSessionController extends ChangeNotifier {
   RoundPhase _phase = RoundPhase.ready;
   MathProblem? _currentProblem;
   final List<ProblemAttemptResult> _attempts = <ProblemAttemptResult>[];
+  final List<MissedProblem> _missed = <MissedProblem>[];
+  bool _lastWasPass = false;
+  double _lastBonusMultiplier = 1;
+  int _passCount = 0;
   String _recognizedText = '';
   String _manualFallback = '';
   bool? _lastAttemptCorrect;
@@ -87,6 +96,40 @@ class GameSessionController extends ChangeNotifier {
   int? get lastExpectedAnswer => _lastExpectedAnswer;
   List<ProblemAttemptResult> get attempts => List.unmodifiable(_attempts);
 
+  /// 틀렸거나 넘긴 문제. 결과 화면의 "다시 볼 문제"에 씁니다.
+  List<MissedProblem> get missedProblems => List.unmodifiable(_missed);
+  bool get lastWasPass => _lastWasPass;
+  int get passCount => _passCount;
+
+  /// 직전 정답에 적용된 회복 시간 배율(1.0 / 1.25 / 1.5).
+  double get lastBonusMultiplier => _lastBonusMultiplier;
+
+  /// 지금 연속 정답 수로 다음 정답에 적용될 배율.
+  /// 다음 정답이 콤보를 하나 올리므로 그 값을 기준으로 봅니다.
+  double get nextBonusMultiplier => PracticeRules.bonusMultiplierFor(_currentCombo + 1);
+
+  /// 0: 보통, 1: 불꽃, 2: 센 불꽃.
+  int get fireLevel {
+    if (_currentCombo >= PracticeRules.blazeComboThreshold) return 2;
+    if (_currentCombo >= PracticeRules.fireComboThreshold) return 1;
+    return 0;
+  }
+
+  /// 지금 쓴 답(손글씨 우선, 없으면 직접 입력)을 채점 규칙대로 정리한 값.
+  String get pendingAnswer =>
+      normalizeMathAnswer(_recognizedText.isEmpty ? _manualFallback : _recognizedText);
+
+  /// 지금 쓴 답이 정답과 같은지. 같으면 버튼을 누르지 않아도 넘어갑니다.
+  ///
+  /// 틀린 답은 자동으로 채점하지 않습니다. 두 자리 답을 쓰는 도중의 첫 숫자가
+  /// 오답으로 잡히는 일을 막기 위해서입니다.
+  bool get inputMatchesAnswer {
+    final problem = _currentProblem;
+    if (!_isRunning || problem == null) return false;
+    final pending = pendingAnswer;
+    return pending.isNotEmpty && pending == problem.answer.toString();
+  }
+
   int get attemptCount => _attempts.length;
   BrainScoreBreakdown get scoreBreakdown => _brainScoreCalculator.calculate(
         mode: _gameMode,
@@ -116,6 +159,7 @@ class GameSessionController extends ChangeNotifier {
     _isRunning = true;
     _phase = RoundPhase.playing;
     _attempts.clear();
+    _resetRoundExtras();
     _recognizedText = '';
     _manualFallback = '';
     _lastAttemptCorrect = null;
@@ -123,11 +167,8 @@ class GameSessionController extends ChangeNotifier {
     _lastSubmittedAnswer = '';
     _lastExpectedAnswer = null;
     _currentInkMetrics = InkMetrics.empty;
-    _currentProblem = _problemGenerator.generateProblem(
-      seed: _seed,
-      mode: _gameMode,
-      index: _problemIndex,
-    );
+    _currentProblem = null;
+    _currentProblem = _drawProblem();
     _currentProblemStartedAt = _now();
     _lastTickAt = _now();
     _clearRevision++;
@@ -166,6 +207,7 @@ class GameSessionController extends ChangeNotifier {
     _totalBonusMs = 0;
     _currentCombo = 0;
     _attempts.clear();
+    _resetRoundExtras();
     _currentProblem = null;
     _recognizedText = '';
     _manualFallback = '';
@@ -214,12 +256,38 @@ class GameSessionController extends ChangeNotifier {
     if (normalized.isEmpty) {
       return false;
     }
-    final expected = problem.answer.toString();
+    _recordAttempt(problem: problem, correct: normalized == problem.answer.toString(), submitted: normalized);
+    return true;
+  }
+
+  /// 지금 문제를 넘깁니다. 오답으로 기록하고 시간을 조금 깎습니다.
+  ///
+  /// 인식기가 끝내 숫자를 못 읽거나 막힌 문제에서 판 전체가 멈추지 않게
+  /// 빠져나갈 길을 줍니다. 시간을 깎아서 아무 문제나 넘기는 것은 손해가 되게 합니다.
+  bool passCurrentProblem() {
+    final problem = _currentProblem;
+    if (!_isRunning || problem == null) {
+      return false;
+    }
+    _recordAttempt(problem: problem, correct: false, submitted: null);
+    _timeLeftMs -= PracticeRules.passPenaltyMs;
+    if (_timeLeftMs <= 0) {
+      _timeLeftMs = 0;
+      _finishRound();
+    }
+    notifyListeners();
+    return true;
+  }
+
+  void _recordAttempt({
+    required MathProblem problem,
+    required bool correct,
+    required String? submitted,
+  }) {
     final elapsedMsForProblem = _now()
         .difference(_currentProblemStartedAt ?? _now())
         .inMilliseconds
         .clamp(250, 99999);
-    final correct = normalized == expected;
     var awardedBonusMs = 0;
 
     _attempts.add(
@@ -230,32 +298,65 @@ class GameSessionController extends ChangeNotifier {
     );
 
     if (correct) {
-      final nextTime = (_timeLeftMs + gameModeConfig.bonusTimeMs).clamp(0, gameModeConfig.maxTimeMs);
+      _currentCombo += 1;
+      _lastBonusMultiplier = PracticeRules.bonusMultiplierFor(_currentCombo);
+      final bonus = (gameModeConfig.bonusTimeMs * _lastBonusMultiplier).round();
+      final nextTime = (_timeLeftMs + bonus).clamp(0, gameModeConfig.maxTimeMs);
       awardedBonusMs = nextTime - _timeLeftMs;
       _totalBonusMs += awardedBonusMs;
       _timeLeftMs = nextTime;
-      _currentCombo += 1;
     } else {
       _currentCombo = 0;
+      _lastBonusMultiplier = 1;
+      _missed.add(
+        MissedProblem(prompt: problem.prompt, expected: problem.answer, submitted: submitted),
+      );
     }
 
+    _lastWasPass = submitted == null;
+    if (_lastWasPass) _passCount += 1;
     _problemIndex += 1;
     _lastAttemptCorrect = correct;
     _lastBonusAwardedMs = awardedBonusMs;
-    _lastSubmittedAnswer = normalized;
+    _lastSubmittedAnswer = submitted ?? '';
     _lastExpectedAnswer = problem.answer;
     _recognizedText = '';
     _manualFallback = '';
     _currentInkMetrics = InkMetrics.empty;
     _currentProblemStartedAt = _now();
-    _currentProblem = _problemGenerator.generateProblem(
+    _currentProblem = _drawProblem();
+    _clearRevision++;
+    notifyListeners();
+  }
+
+  /// 다음 문제를 뽑습니다. 바로 앞 문제와 똑같으면 다시 뽑습니다.
+  MathProblem _drawProblem() {
+    final previous = _currentProblem;
+    var problem = _problemGenerator.generateProblem(
       seed: _seed,
       mode: _gameMode,
       index: _problemIndex,
     );
-    _clearRevision++;
-    notifyListeners();
-    return true;
+    var rerolls = 0;
+    while (previous != null &&
+        problem.prompt == previous.prompt &&
+        rerolls < PracticeRules.maxRerolls) {
+      _problemIndex += 1;
+      rerolls += 1;
+      problem = _problemGenerator.generateProblem(
+        seed: _seed,
+        mode: _gameMode,
+        index: _problemIndex,
+      );
+    }
+    return problem;
+  }
+
+  void _resetRoundExtras() {
+    _missed.clear();
+    _lastWasPass = false;
+    _lastBonusMultiplier = 1;
+    _passCount = 0;
   }
 
   String formatTimeLeft() {
@@ -291,6 +392,7 @@ class GameSessionController extends ChangeNotifier {
     _manualFallback = '';
     _currentInkMetrics = InkMetrics.empty;
     _clearRevision++;
+    onRoundFinished?.call(this);
   }
 
   @override
