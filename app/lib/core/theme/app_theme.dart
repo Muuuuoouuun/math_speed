@@ -2,12 +2,18 @@ import 'package:flutter/material.dart';
 
 import 'app_tokens.dart';
 
+/// 숫자 팡팡의 둥근 제목 글꼴. 숫자와 제목에만 쓰고 본문은 기기 글꼴을 씁니다.
+const String kDisplayFont = 'Jua';
+
+/// Jua에 없는 글자(×, ÷, − 같은 기호)를 그릴 글꼴. 기기 기본 글꼴 순서대로 찾습니다.
+const List<String> kDisplayFallback = <String>['Roboto', 'Noto Sans CJK KR', 'Apple SD Gothic Neo', 'sans-serif'];
+
 class AppTheme {
   static ThemeData light() {
     final scheme = const ColorScheme.light().copyWith(
-      primary: AppPalette.ink,
+      primary: AppPalette.purple,
       onPrimary: Colors.white,
-      secondary: AppPalette.mint,
+      secondary: AppPalette.orange,
       onSecondary: Colors.white,
       surface: AppPalette.card,
       onSurface: AppPalette.ink,
@@ -25,22 +31,28 @@ class AppTheme {
       textTheme: const TextTheme(
         // 숫자 문제처럼 화면을 지배하는 큰 글자.
         displayLarge: TextStyle(
-          fontSize: 64,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -2,
+          fontFamily: kDisplayFont,
+          fontFamilyFallback: kDisplayFallback,
+          fontSize: 66,
+          fontWeight: FontWeight.w400,
+          letterSpacing: -1,
           height: 1.05,
           color: AppPalette.ink,
         ),
         headlineMedium: TextStyle(
-          fontSize: 30,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -1,
+          fontFamily: kDisplayFont,
+          fontFamilyFallback: kDisplayFallback,
+          fontSize: 32,
+          fontWeight: FontWeight.w400,
+          letterSpacing: -0.5,
           height: 1.2,
           color: AppPalette.ink,
         ),
         titleLarge: TextStyle(
-          fontSize: 19,
-          fontWeight: FontWeight.w700,
+          fontFamily: kDisplayFont,
+          fontFamilyFallback: kDisplayFallback,
+          fontSize: 20,
+          fontWeight: FontWeight.w400,
           letterSpacing: -0.2,
           height: 1.3,
           color: AppPalette.ink,
@@ -84,11 +96,12 @@ class AppTheme {
         labelStyle: const TextStyle(color: AppPalette.muted, fontWeight: FontWeight.w600),
         border: _inputBorder(AppPalette.line),
         enabledBorder: _inputBorder(AppPalette.line),
-        focusedBorder: _inputBorder(AppPalette.mint, width: 1.6),
+        focusedBorder: _inputBorder(AppPalette.purple, width: 1.8),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: AppPalette.ink,
+          // 숫자 팡팡의 "지금 플레이" 버튼과 같은 토마토 주황.
+          backgroundColor: AppPalette.orange,
           foregroundColor: Colors.white,
           disabledBackgroundColor: AppPalette.faint,
           disabledForegroundColor: Colors.white,
@@ -98,9 +111,10 @@ class AppTheme {
             borderRadius: BorderRadius.circular(AppRadius.md),
           ),
           textStyle: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.2,
+            fontFamily: kDisplayFont,
+            fontFamilyFallback: kDisplayFallback,
+            fontSize: 19,
+            fontWeight: FontWeight.w400,
           ),
         ),
       ),
@@ -135,13 +149,22 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: AppPalette.card,
-        selectedColor: AppPalette.ink,
-        secondarySelectedColor: AppPalette.ink,
+        selectedColor: AppPalette.purple,
+        secondarySelectedColor: AppPalette.purple,
         labelStyle: const TextStyle(color: AppPalette.graphite, fontWeight: FontWeight.w600),
         secondaryLabelStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         side: const BorderSide(color: AppPalette.line),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.sm)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill)),
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        foregroundColor: AppPalette.ink,
+        elevation: 0,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+            fontFamily: kDisplayFont, fontFamilyFallback: kDisplayFallback, fontSize: 22, color: AppPalette.ink),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: AppPalette.ink,
@@ -155,7 +178,7 @@ class AppTheme {
         space: AppSpacing.lg,
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
-        color: AppPalette.mint,
+        color: AppPalette.purple,
         linearTrackColor: AppPalette.paperDeep,
       ),
     );

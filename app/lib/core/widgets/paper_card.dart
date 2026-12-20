@@ -1,18 +1,20 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme.dart';
 import '../theme/app_tokens.dart';
 
-/// 노트에서 오려 붙인 종이 조각처럼 보이는 기본 패널.
+/// 기본 패널.
 ///
-/// 바깥 실선 테두리 안쪽에 바느질 자국 같은 점선을 한 겹 더 그려서
-/// 아기자기한 인상을 만들고, 필요하면 위쪽에 마스킹 테이프를 붙입니다.
+/// 숫자 팡팡의 둥글고 하얀 카드에 보랏빛 그림자를 씁니다. [stitched]를 켜면
+/// 연필 계산의 바느질 점선을 한 겹 더 그리고, [tapeLabel]을 주면 위쪽에
+/// 스티커 라벨을 붙입니다.
 class PaperCard extends StatelessWidget {
   const PaperCard({
     required this.child,
     this.padding = const EdgeInsets.all(AppSpacing.lg),
     this.accent,
     this.tapeLabel,
-    this.stitched = true,
+    this.stitched = false,
     this.elevated = true,
     this.tilt = 0,
     super.key,
@@ -41,10 +43,10 @@ class PaperCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppPalette.card,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: AppPalette.line, width: 1.3),
+        border: Border.all(color: AppPalette.line, width: 1.4),
         boxShadow: elevated
             ? const <BoxShadow>[
-                BoxShadow(color: AppPalette.shadow, blurRadius: 22, offset: Offset(0, 10)),
+                BoxShadow(color: AppPalette.shadow, blurRadius: 28, offset: Offset(0, 12)),
                 BoxShadow(color: AppPalette.shadowSoft, blurRadius: 4, offset: Offset(0, 2)),
               ]
             : null,
@@ -57,8 +59,7 @@ class PaperCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              if (accentColor != null)
-                Container(height: 5, color: accentColor.withValues(alpha: 0.7)),
+              if (accentColor != null) Container(height: 6, color: accentColor),
               Padding(padding: padding, child: child),
             ],
           ),
@@ -90,7 +91,7 @@ class PaperCard extends StatelessWidget {
   }
 }
 
-/// 카드 위에 붙는 마스킹 테이프 조각.
+/// 카드 위에 붙는 스티커 라벨. (예전 이름: 마스킹 테이프)
 class WashiTape extends StatelessWidget {
   const WashiTape({
     required this.label,
@@ -103,25 +104,27 @@ class WashiTape extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final base = color ?? AppPalette.apricot;
+    final base = color ?? AppPalette.purple;
     return Transform.rotate(
-      angle: -0.018,
+      angle: -0.03,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         decoration: BoxDecoration(
-          color: base.withValues(alpha: 0.24),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.symmetric(
-            vertical: BorderSide(color: base.withValues(alpha: 0.34), width: 1.2),
-          ),
+          color: base,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(color: Colors.white, width: 2.4),
+          boxShadow: <BoxShadow>[
+            BoxShadow(color: base.withValues(alpha: 0.35), blurRadius: 10, offset: const Offset(0, 4)),
+          ],
         ),
         child: Text(
           label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.4,
-            color: Color.lerp(base, AppPalette.ink, 0.55),
+          style: const TextStyle(
+            fontFamily: kDisplayFont,
+            fontFamilyFallback: kDisplayFallback,
+            fontSize: 14,
+            letterSpacing: 0.4,
+            color: Colors.white,
           ),
         ),
       ),

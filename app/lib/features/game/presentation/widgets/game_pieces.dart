@@ -1,16 +1,23 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/widgets/paper_card.dart';
-import '../../domain/game_mode.dart';
 import '../../domain/practice_rules.dart';
 
 /// 시작 화면에서 고르는 난이도 카드.
 ///
 /// 선택한 카드만 색연필 색으로 채워지고, 나머지는 옅은 종이 상태로 남습니다.
+///
+/// 연습(`features/game`)과 시간제(`features/time_attack`)가 각자 모드 설정을
+/// 갖고 있어서, 설정 객체 대신 화면에 필요한 값만 받습니다.
 class ModeCard extends StatelessWidget {
   const ModeCard({
-    required this.config,
+    required this.label,
+    required this.description,
+    required this.initialTimeMs,
+    required this.bonusTimeMs,
+    required this.modeIndex,
     required this.accent,
     required this.selected,
     required this.onTap,
@@ -18,7 +25,13 @@ class ModeCard extends StatelessWidget {
     super.key,
   });
 
-  final GameModeConfig config;
+  final String label;
+  final String description;
+  final int initialTimeMs;
+  final int bonusTimeMs;
+
+  /// 0: 단순계산, 1: 사칙연산, 2: 두자리수, 3: 세자리수. 뱃지 기호를 고릅니다.
+  final int modeIndex;
   final Color accent;
   final bool selected;
   final VoidCallback onTap;
@@ -29,12 +42,12 @@ class ModeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final seconds = (config.initialTimeMs / 1000).round();
+    final seconds = (initialTimeMs / 1000).round();
 
     return Semantics(
       button: true,
       selected: selected,
-      label: '${config.label} 난이도',
+      label: '$label 난이도',
       child: AnimatedContainer(
         duration: AppDuration.base,
         curve: Curves.easeOutCubic,
@@ -64,15 +77,15 @@ class ModeCard extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.md),
               child: Row(
                 children: <Widget>[
-                  _ModeGlyph(accent: accent, selected: selected, mode: config.mode),
+                  _ModeGlyph(accent: accent, selected: selected, modeIndex: modeIndex),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(config.label, style: theme.textTheme.titleLarge),
+                        Text(label, style: theme.textTheme.titleLarge),
                         const SizedBox(height: 3),
-                        Text(config.description, style: theme.textTheme.bodyMedium),
+                        Text(description, style: theme.textTheme.bodyMedium),
                         if ((bestScore ?? 0) > 0) ...<Widget>[
                           const SizedBox(height: 4),
                           Row(
@@ -105,7 +118,7 @@ class ModeCard extends StatelessWidget {
                       Text('$seconds초', style: theme.textTheme.titleMedium),
                       const SizedBox(height: 2),
                       Text(
-                        '+${(config.bonusTimeMs / 1000).toStringAsFixed(1)}초',
+                        '+${(bonusTimeMs / 1000).toStringAsFixed(1)}초',
                         style: theme.textTheme.labelSmall,
                       ),
                     ],
@@ -125,37 +138,41 @@ class _ModeGlyph extends StatelessWidget {
   const _ModeGlyph({
     required this.accent,
     required this.selected,
-    required this.mode,
+    required this.modeIndex,
   });
 
   final Color accent;
   final bool selected;
-  final GameMode mode;
+  final int modeIndex;
 
   @override
   Widget build(BuildContext context) {
-    final symbol = switch (mode) {
-      GameMode.simpleCalculation => '+',
-      GameMode.fourOperations => '×',
-      GameMode.doubleDigit => '2',
-      GameMode.tripleDigit => '3',
+    final symbol = switch (modeIndex) {
+      0 => '+',
+      1 => '×',
+      2 => '2',
+      _ => '3',
     };
 
+    if (selected) {
+      return NumberBubble(label: symbol, size: 44, color: accent);
+    }
     return Container(
-      width: 42,
-      height: 42,
+      width: 44,
+      height: 44,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: selected ? accent : accent.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(AppRadius.xs),
-        border: Border.all(color: accent.withValues(alpha: selected ? 1 : 0.4), width: 1.4),
+        color: accent.withValues(alpha: 0.14),
+        shape: BoxShape.circle,
+        border: Border.all(color: accent.withValues(alpha: 0.35), width: 1.4),
       ),
       child: Text(
         symbol,
         style: TextStyle(
-          fontSize: 20,
-          fontWeight: FontWeight.w800,
-          color: selected ? Colors.white : Color.lerp(accent, AppPalette.ink, 0.35),
+          fontFamily: kDisplayFont,
+          fontFamilyFallback: kDisplayFallback,
+          fontSize: 22,
+          color: Color.lerp(accent, AppPalette.ink, 0.3),
         ),
       ),
     );
@@ -569,8 +586,7 @@ class NewBestStamp extends StatelessWidget {
                   ),
                 ],
               ),
-              if (previous != null)
-                Text('지난 최고 ${formatThousands(previous)}점', style: theme.textTheme.labelSmall),
+              if (previous != null) Text('지난 최고 ${formatThousands(previous)}점', style: theme.textTheme.labelSmall),
             ],
           ),
         ),
@@ -675,4 +691,174 @@ String wasAnswer(int value) {
   final last = value.abs() % 10;
   const withBatchim = <int>{0, 1, 3, 6, 7, 8};
   return '$value${withBatchim.contains(last) ? '이었어요' : '였어요'}';
+}
+
+/// 숫자 팡팡의 보라색 숫자 방울 하나.
+///
+/// 위쪽 왼편에 빛이 맺힌 구슬처럼 그립니다. 숫자는 흰색 둥근 글꼴입니다.
+class NumberBubble extends StatelessWidget {
+  const NumberBubble({
+    required this.label,
+    this.size = 44,
+    this.color = AppPalette.purple,
+    super.key,
+  });
+
+  final String label;
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final light = Color.lerp(color, Colors.white, 0.45)!;
+    final deep = Color.lerp(color, AppPalette.ink, 0.35)!;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          center: const Alignment(-0.35, -0.45),
+          radius: 0.95,
+          colors: <Color>[light, color, deep],
+          stops: const <double>[0, 0.55, 1],
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: size * 0.28, offset: Offset(0, size * 0.12)),
+        ],
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: <Widget>[
+          // 윗부분 반사광.
+          Positioned(
+            top: size * 0.1,
+            left: size * 0.2,
+            child: Container(
+              width: size * 0.34,
+              height: size * 0.16,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: size * 0.12),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontFamily: kDisplayFont,
+                  fontFamilyFallback: kDisplayFallback,
+                  fontSize: size * 0.56,
+                  height: 1.1,
+                  color: Colors.white,
+                  shadows: <Shadow>[Shadow(color: deep.withValues(alpha: 0.5), offset: const Offset(0, 1.5))],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 숫자를 한 글자씩 방울에 담아 늘어놓습니다. "-12" → (-)(1)(2)
+///
+/// 새 글자가 붙으면 그 방울만 '팡' 하고 커졌다 돌아옵니다.
+class NumberBubbles extends StatelessWidget {
+  const NumberBubbles({
+    required this.text,
+    this.size = 40,
+    this.color = AppPalette.purple,
+    this.maxBubbles = 6,
+    super.key,
+  });
+
+  final String text;
+  final double size;
+  final Color color;
+
+  /// 이보다 길면 방울 대신 글자로 보여 줍니다(인식기가 엉뚱한 긴 문자열을 줄 때).
+  final int maxBubbles;
+
+  @override
+  Widget build(BuildContext context) {
+    final chars = text.characters.toList();
+    if (chars.length > maxBubbles) {
+      return Text(text,
+          style: TextStyle(
+              fontFamily: kDisplayFont, fontFamilyFallback: kDisplayFallback, fontSize: size * 0.6, color: color));
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        for (var i = 0; i < chars.length; i++) ...<Widget>[
+          if (i > 0) SizedBox(width: size * 0.08),
+          TweenAnimationBuilder<double>(
+            key: ValueKey<String>('$i-${chars[i]}'),
+            tween: Tween<double>(begin: 0.4, end: 1),
+            duration: AppDuration.base,
+            curve: Curves.easeOutBack,
+            builder: (context, scale, child) => Transform.scale(scale: scale, child: child),
+            child: NumberBubble(label: chars[i], size: size, color: color),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// 손글씨에서 읽은 답(또는 직접 입력한 답)을 숫자 방울로 보여 주는 칸.
+class AnswerPreview extends StatelessWidget {
+  const AnswerPreview({required this.value, required this.accent, super.key});
+
+  /// 비어 있거나 null이면 "아직 없어요".
+  final String? value;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final shown = value;
+    final hasValue = shown != null && shown.isNotEmpty;
+
+    return Container(
+      height: 58,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: hasValue ? accent.withValues(alpha: 0.10) : AppPalette.cardSunk,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(
+          color: hasValue ? accent.withValues(alpha: 0.45) : AppPalette.lineSoft,
+          width: 1.3,
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Text('읽은 답', style: theme.textTheme.labelSmall),
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: hasValue
+                  ? FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: NumberBubbles(text: shown, size: 38, color: accent),
+                    )
+                  : Text(
+                      '아직 없어요',
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(color: AppPalette.faint),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

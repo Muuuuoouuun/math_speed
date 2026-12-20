@@ -1,41 +1,44 @@
-# UI 디자인 시스템 — 종이와 연필
+# UI 디자인 시스템 — 숫자 팡팡 × 연필 계산
 
-화면 전체를 "잘 정리된 연습장"으로 보이게 만드는 것이 목표입니다.
-색과 여백을 한곳에서 관리해서, 화면이 늘어나도 톤이 흐트러지지 않게 합니다.
+숫자 팡팡(아케이드)의 캐릭터·색·둥근 글꼴에, 연필 계산의 손글씨 연습장을 얹은 화면입니다.
+두 시안을 합친 이유와 전후 비교는 [design-merge.md](design-merge.md)에 있습니다.
+색과 여백은 한곳에서 관리해서, 화면이 늘어나도 톤이 흐트러지지 않게 합니다.
 
 ## 토큰
 
-`app/lib/core/theme/app_tokens.dart` 하나가 기준입니다.
+`app/lib/core/theme/app_tokens.dart` 하나가 기준입니다. 이름은 종이 테마 시절 그대로 두고 값만 바꿨습니다.
 
 | 그룹 | 이름 | 쓰는 곳 |
 | --- | --- | --- |
-| 종이 | `paper` `paperDeep` `card` `cardSunk` | 배경, 카드, 눌린 면 |
-| 흑연 | `ink` `graphite` `muted` `faint` | 본문 글자, 보조 글자 |
-| 선 | `line` `lineSoft` `rule` `margin` | 테두리, 괘선, 공책 여백선 |
-| 색연필 | `mint` `sky` `apricot` `lilac` `gold` `blush` | 난이도별 강조, 상태 표시 |
+| 바탕 | `paper` `paperDeep` `card` `cardSunk` | 라벤더 페이지, 하얀 카드, 눌린 면 |
+| 잉크 | `ink` `graphite` `muted` `faint` | 본문 글자, 보조 글자 |
+| 선 | `line` `lineSoft` `rule` `margin` | 테두리, 연습장 괘선(라벤더), 여백선(주황) |
+| 브랜드 | `purple` `purpleDeep` `lavender` `orange` `peach` `butter` | 숫자 방울, 주요 버튼, 배경 얼룩 |
+| 강조 | `mint` `sky` `apricot` `blush` `gold` | 정답, 모드 색, 오답, 연속 |
 
+- 주요 버튼은 토마토 주황(`orange`), 플레이 중 버튼은 모드 색.
+- 제목·숫자·버튼 글꼴은 Jua(`kDisplayFont`), 본문은 기기 글꼴. Jua에 없는 기호는 `kDisplayFallback`으로 그립니다.
 - `AppSpacing`: 4 / 8 / 12 / 16 / 22 / 28 / 40. 섹션 사이는 `xl`(28) 이상을 씁니다.
 - `AppSpacing.gutter`(24): 모든 화면의 좌우 여백.
 - `AppSpacing.maxContentWidth`(620): 태블릿에서 한 줄이 너무 길어지지 않게 잡는 상한.
 - `AppRadius`: 12 / 16 / 22 / 28 / 34 / pill.
-- `urgencyColor(ratio)`: 남은 시간 비율을 민트 → 살구 → 붉은 톤으로 변환합니다.
+- `urgencyColor(ratio)`: 남은 시간 비율을 보라 → 주황 → 붉은 톤으로 변환합니다.
 
-난이도별 강조색은 `AppPalette.crayons`에서 `GameMode.index`로 꺼내 씁니다.
-그래서 난이도를 바꾸면 시작 버튼, 문제 카드, 연습장 안내선이 한 번에 같이 바뀝니다.
+난이도별 강조색은 `AppPalette.crayons`(보라·하늘·주황·민트)에서 `GameMode.index`로 꺼내 씁니다.
+그래서 난이도를 바꾸면 모드 뱃지, 문제 카드, 연습장 안내선이 한 번에 같이 바뀝니다.
 
 ## 그림 요소
 
-이미지 에셋 없이 전부 `CustomPainter`로 그립니다. 해상도에 상관없이 선이 또렷하고,
-앱 용량도 늘지 않습니다.
+캐릭터만 그림 파일(`assets/art/`)이고, 나머지는 `CustomPainter`와 위젯으로 그립니다.
 
-- `PaperBackdrop` — 종이 그러데이션 + 모눈 점 + 섬유 얼룩 + 공책 여백선 + 가장자리 그늘.
-  얼룩 좌표는 고정 시드라서 리빌드마다 튀지 않습니다.
-- `PaperCard` — 실선 테두리 안쪽에 바느질 자국 점선을 한 겹 더 그린 패널.
-  `accent`로 상단 색 띠, `tapeLabel`로 마스킹 테이프를 붙입니다.
-- `PencilMascot` — 연필 캐릭터. `happy` / `cheer` / `sleepy` 세 가지 표정.
-- `PencilRule` — 자로 대지 않고 그은 듯한 밑줄.
+- `BuddyMascot`(팡이) — 숫자 팡팡의 보라 친구. `happy`(인사) / `cheer`(로켓) / `sleepy`(흐리고 느리게).
+- `PaperBackdrop` — 라벤더 바탕 + 옅은 모눈 점 + 보라·복숭아 얼룩. 여백선은 선택.
+- `PaperCard` — 하얀 둥근 카드. `accent`로 상단 색 띠, `tapeLabel`로 보라 스티커 라벨, `stitched`로 바느질 점선.
+- `NumberBubble` / `NumberBubbles` — 숫자 팡팡의 보라 숫자 방울. 카운트다운, 읽은 답, 고른 모드 뱃지.
+- `AnswerPreview` — 손글씨에서 읽은 답을 숫자 방울로 보여 주는 칸. 연습·랭크전·시간제 공용.
+- `PencilRule` — 자로 대지 않고 그은 듯한 밑줄(연필 계산에서 남긴 요소).
 - `SparkleBurst` — 정답 때 문제 카드 위로 퍼지는 반짝임.
-- `TimerGauge` — 눈금이 있는 아날로그 시계형 남은 시간 게이지.
+- `TimerGauge` — 눈금이 있는 원형 남은 시간 게이지.
 
 ## 화면 흐름
 

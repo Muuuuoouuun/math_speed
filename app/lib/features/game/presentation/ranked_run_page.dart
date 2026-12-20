@@ -348,40 +348,7 @@ class _RankedRunPageState extends State<RankedRunPage> {
               const SizedBox(height: AppSpacing.sm),
               Row(
                 children: <Widget>[
-                  Expanded(
-                    child: Container(
-                      height: 58,
-                      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-                      decoration: BoxDecoration(
-                        color: answerPreview == null
-                            ? AppPalette.cardSunk
-                            : _accent.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(AppRadius.sm),
-                        border: Border.all(
-                          color: answerPreview == null
-                              ? AppPalette.lineSoft
-                              : _accent.withValues(alpha: 0.45),
-                          width: 1.3,
-                        ),
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          Text('읽은 답', style: theme.textTheme.labelSmall),
-                          const SizedBox(width: AppSpacing.xs),
-                          Expanded(
-                            child: Text(
-                              answerPreview ?? '아직 없어요',
-                              textAlign: TextAlign.right,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                color: answerPreview == null ? AppPalette.faint : AppPalette.ink,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  Expanded(child: AnswerPreview(value: answerPreview, accent: _accent)),
                   const SizedBox(width: AppSpacing.xs),
                   SizedBox(
                     width: 118,
@@ -470,7 +437,7 @@ class _RankedRunPageState extends State<RankedRunPage> {
           ),
           child: Column(
             children: <Widget>[
-              const PencilMascot(size: 84, mood: MascotMood.cheer),
+              const BuddyMascot(size: 84, mood: MascotMood.cheer),
               const SizedBox(height: AppSpacing.md),
               Text('서버에 저장된 점수', style: theme.textTheme.labelLarge),
               const SizedBox(height: AppSpacing.xxs),
@@ -585,7 +552,7 @@ class _RankedMessage extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              PencilMascot(size: 88, mood: mood, bobbing: busy),
+              BuddyMascot(size: 88, mood: mood, bobbing: busy),
               const SizedBox(height: AppSpacing.lg),
               Text(title, style: theme.textTheme.titleLarge),
               const SizedBox(height: AppSpacing.xs),

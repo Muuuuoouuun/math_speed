@@ -4,48 +4,58 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_tokens.dart';
 
-/// 앱 마스코트인 연필 캐릭터.
+/// 앱 캐릭터 "팡이". 숫자 팡팡의 보라색 숫자 친구입니다.
 ///
-/// 이미지 에셋 없이 전부 캔버스로 그려서 어떤 해상도에서도 선이 뭉개지지
-/// 않습니다. [bobbing]을 켜면 위아래로 천천히 흔들립니다.
-class PencilMascot extends StatefulWidget {
-  const PencilMascot({
+/// [mood]에 따라 자세가 바뀝니다.
+/// - [MascotMood.happy]: 헤드폰을 쓰고 손을 흔드는 기본 자세
+/// - [MascotMood.cheer]: 로켓을 타고 날아오르는 자세(정답·좋은 결과)
+/// - [MascotMood.sleepy]: 기본 자세를 흐리게, 천천히(기다림·아쉬운 결과)
+///
+/// [bobbing]을 켜면 위아래로 둥실둥실 떠 있습니다.
+class BuddyMascot extends StatefulWidget {
+  const BuddyMascot({
     this.size = 96,
     this.bobbing = true,
     this.mood = MascotMood.happy,
     super.key,
   });
 
+  /// 대략적인 가로 폭. 그림은 정사각형이라 높이는 [size]의 1.15배를 잡습니다.
   final double size;
   final bool bobbing;
   final MascotMood mood;
 
+  static const String helloAsset = 'assets/art/buddy-hello.png';
+  static const String rocketAsset = 'assets/art/buddy-rocket.png';
+
   @override
-  State<PencilMascot> createState() => _PencilMascotState();
+  State<BuddyMascot> createState() => _BuddyMascotState();
 }
 
 enum MascotMood { happy, cheer, sleepy }
 
-class _PencilMascotState extends State<PencilMascot> with SingleTickerProviderStateMixin {
+class _BuddyMascotState extends State<BuddyMascot> with SingleTickerProviderStateMixin {
   // 지연 초기화로 두면 bobbing이 꺼진 채로 살다가 dispose 시점에 컨트롤러가
   // 처음 만들어지면서 터집니다. initState에서 미리 만들어 둡니다.
   late final AnimationController _controller;
 
+  Duration get _period => widget.mood == MascotMood.sleepy
+      ? const Duration(milliseconds: 3600)
+      : const Duration(milliseconds: 2200);
+
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2600),
-    );
+    _controller = AnimationController(vsync: this, duration: _period);
     if (widget.bobbing) {
       _controller.repeat(reverse: true);
     }
   }
 
   @override
-  void didUpdateWidget(covariant PencilMascot oldWidget) {
+  void didUpdateWidget(covariant BuddyMascot oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _controller.duration = _period;
     if (widget.bobbing && !_controller.isAnimating) {
       _controller.repeat(reverse: true);
     } else if (!widget.bobbing && _controller.isAnimating) {
@@ -61,168 +71,86 @@ class _PencilMascotState extends State<PencilMascot> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
-    final drawing = CustomPaint(
-      size: Size(widget.size, widget.size * 1.4),
-      painter: _PencilMascotPainter(mood: widget.mood),
+    final mood = widget.mood;
+    final side = widget.size * 1.15;
+    Widget picture = Image.asset(
+      mood == MascotMood.cheer ? BuddyMascot.rocketAsset : BuddyMascot.helloAsset,
+      width: side,
+      height: side,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+      gaplessPlayback: true,
+      // 그림을 못 읽어도 자리를 비우지 않도록 보라색 동그라미를 둡니다.
+      errorBuilder: (context, error, stack) => _FallbackBuddy(size: side),
     );
+    if (mood == MascotMood.sleepy) {
+      picture = Opacity(opacity: 0.72, child: picture);
+    }
 
-    if (!widget.bobbing) return drawing;
+    // 발밑 그림자. 떠오를수록 작고 옅어집니다.
+    Widget withShadow(double lift) {
+      return SizedBox(
+        width: side,
+        height: side + 10,
+        child: Stack(
+          alignment: Alignment.topCenter,
+          children: <Widget>[
+            Positioned(
+              bottom: 0,
+              child: Container(
+                width: side * (0.5 - lift * 0.08),
+                height: 9,
+                decoration: BoxDecoration(
+                  color: AppPalette.purpleDeep.withValues(alpha: 0.12 - lift * 0.04),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
+              ),
+            ),
+            Transform.translate(offset: Offset(0, -lift * 8), child: picture),
+          ],
+        ),
+      );
+    }
+
+    if (!widget.bobbing) return withShadow(0.5);
 
     return AnimatedBuilder(
       animation: _controller,
-      builder: (context, child) {
-        final curve = Curves.easeInOut.transform(_controller.value);
-        return Transform.translate(
-          offset: Offset(0, -4 + (curve * 8)),
-          child: Transform.rotate(angle: -0.05 + (curve * 0.1), child: child),
-        );
+      builder: (context, _) {
+        final lift = Curves.easeInOut.transform(_controller.value);
+        final tilt = mood == MascotMood.cheer ? -0.04 + lift * 0.08 : -0.02 + lift * 0.04;
+        return Transform.rotate(angle: tilt, child: withShadow(lift));
       },
-      child: drawing,
     );
   }
 }
 
-class _PencilMascotPainter extends CustomPainter {
-  const _PencilMascotPainter({required this.mood});
+class _FallbackBuddy extends StatelessWidget {
+  const _FallbackBuddy({required this.size});
 
-  final MascotMood mood;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // 100 x 140 기준으로 그린 뒤 실제 크기에 맞춰 확대합니다.
-    final scale = math.min(size.width / 100, size.height / 140);
-    canvas.save();
-    canvas.translate((size.width - (100 * scale)) / 2, (size.height - (140 * scale)) / 2);
-    canvas.scale(scale);
-
-    final outline = Paint()
-      ..color = AppPalette.ink
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round;
-
-    // 바닥 그림자.
-    canvas.drawOval(
-      Rect.fromCenter(center: const Offset(50, 146), width: 62, height: 12),
-      Paint()..color = AppPalette.graphite.withValues(alpha: 0.10),
-    );
-
-    // 지우개.
-    final eraser = RRect.fromRectAndCorners(
-      const Rect.fromLTWH(28, 2, 44, 20),
-      topLeft: const Radius.circular(11),
-      topRight: const Radius.circular(11),
-    );
-    canvas.drawRRect(eraser, Paint()..color = AppPalette.blush.withValues(alpha: 0.9));
-    canvas.drawRRect(eraser, outline);
-
-    // 금속 밴드.
-    const ferrule = Rect.fromLTWH(28, 22, 44, 10);
-    canvas.drawRect(ferrule, Paint()..color = const Color(0xFFCFC6B6));
-    canvas.drawRect(ferrule, outline);
-    final bandPaint = Paint()
-      ..color = AppPalette.graphite.withValues(alpha: 0.35)
-      ..strokeWidth = 1.4;
-    canvas.drawLine(const Offset(28, 26), const Offset(72, 26), bandPaint);
-    canvas.drawLine(const Offset(28, 29.5), const Offset(72, 29.5), bandPaint);
-
-    // 몸통.
-    final body = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(28, 32, 44, 72),
-      const Radius.circular(3),
-    );
-    canvas.drawRRect(body, Paint()..color = AppPalette.apricot.withValues(alpha: 0.92));
-    // 왼쪽 하이라이트로 원통 느낌을 냅니다.
-    canvas.drawRect(
-      const Rect.fromLTWH(32, 32, 9, 72),
-      Paint()..color = Colors.white.withValues(alpha: 0.28),
-    );
-    canvas.drawRect(
-      const Rect.fromLTWH(63, 32, 6, 72),
-      Paint()..color = AppPalette.graphite.withValues(alpha: 0.10),
-    );
-    canvas.drawRRect(body, outline);
-
-    // 나무 깎인 부분과 흑연 심.
-    final wood = Path()
-      ..moveTo(28, 104)
-      ..lineTo(50, 140)
-      ..lineTo(72, 104)
-      ..close();
-    canvas.drawPath(wood, Paint()..color = const Color(0xFFEBD9B8));
-    canvas.drawPath(wood, outline);
-
-    final lead = Path()
-      ..moveTo(41.5, 126)
-      ..lineTo(50, 140)
-      ..lineTo(58.5, 126)
-      ..close();
-    canvas.drawPath(lead, Paint()..color = AppPalette.ink);
-
-    _paintFace(canvas, outline);
-    canvas.restore();
-  }
-
-  void _paintFace(Canvas canvas, Paint outline) {
-    final facePaint = Paint()..color = AppPalette.ink;
-    final cheekPaint = Paint()..color = AppPalette.blush.withValues(alpha: 0.55);
-
-    canvas.drawCircle(const Offset(36, 74), 4.2, cheekPaint);
-    canvas.drawCircle(const Offset(64, 74), 4.2, cheekPaint);
-
-    switch (mood) {
-      case MascotMood.happy:
-        canvas.drawCircle(const Offset(41, 64), 3.4, facePaint);
-        canvas.drawCircle(const Offset(59, 64), 3.4, facePaint);
-        canvas.drawArc(
-          Rect.fromCenter(center: const Offset(50, 71), width: 18, height: 14),
-          0.35,
-          2.44,
-          false,
-          outline..strokeWidth = 2.4,
-        );
-      case MascotMood.cheer:
-        // 눈을 ^ 모양으로 접어 웃는 표정.
-        canvas.drawArc(
-          Rect.fromCenter(center: const Offset(41, 66), width: 12, height: 10),
-          math.pi + 0.3,
-          2.54,
-          false,
-          outline..strokeWidth = 2.4,
-        );
-        canvas.drawArc(
-          Rect.fromCenter(center: const Offset(59, 66), width: 12, height: 10),
-          math.pi + 0.3,
-          2.54,
-          false,
-          outline,
-        );
-        canvas.drawArc(
-          Rect.fromCenter(center: const Offset(50, 72), width: 20, height: 18),
-          0.3,
-          2.54,
-          false,
-          outline,
-        );
-      case MascotMood.sleepy:
-        canvas.drawLine(const Offset(36, 65), const Offset(46, 65), outline..strokeWidth = 2.4);
-        canvas.drawLine(const Offset(54, 65), const Offset(64, 65), outline);
-        canvas.drawArc(
-          Rect.fromCenter(center: const Offset(50, 74), width: 12, height: 8),
-          0.2,
-          2.74,
-          false,
-          outline,
-        );
-    }
-  }
+  final double size;
 
   @override
-  bool shouldRepaint(covariant _PencilMascotPainter oldDelegate) => oldDelegate.mood != mood;
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        width: size * 0.7,
+        height: size * 0.7,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            center: Alignment(-0.3, -0.4),
+            colors: <Color>[Color(0xFFB79BFF), AppPalette.purple, AppPalette.purpleDeep],
+            stops: <double>[0, 0.55, 1],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 손으로 그은 듯 살짝 흔들리는 밑줄.
+
 class PencilRule extends StatelessWidget {
   const PencilRule({
     this.color,

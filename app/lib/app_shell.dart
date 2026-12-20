@@ -107,7 +107,7 @@ class _LoadingScreen extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const PencilMascot(size: 88, mood: MascotMood.sleepy),
+              const BuddyMascot(size: 88, mood: MascotMood.sleepy),
               const SizedBox(height: AppSpacing.lg),
               Text('연필 깎는 중...', style: theme.textTheme.titleLarge),
               const SizedBox(height: AppSpacing.xs),

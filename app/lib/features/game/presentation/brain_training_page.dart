@@ -333,7 +333,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
           ),
           child: Column(
             children: <Widget>[
-              const PencilMascot(size: 92),
+              const BuddyMascot(size: 92),
               const SizedBox(height: AppSpacing.md),
               Text('연필 계산', style: theme.textTheme.headlineMedium),
               const SizedBox(height: AppSpacing.xxs),
@@ -370,7 +370,11 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
           return Padding(
             padding: const EdgeInsets.only(bottom: AppSpacing.xs),
             child: ModeCard(
-              config: config,
+              label: config.label,
+              description: config.description,
+              initialTimeMs: config.initialTimeMs,
+              bonusTimeMs: config.bonusTimeMs,
+              modeIndex: config.mode.index,
               accent: crayon,
               selected: _controller.gameMode == config.mode,
               bestScore: _bests[config.mode]?.brainScore,
@@ -653,7 +657,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
               const SizedBox(height: AppSpacing.sm),
               Row(
                 children: <Widget>[
-                  Expanded(child: _AnswerPreview(value: answerPreview, accent: accent)),
+                  Expanded(child: AnswerPreview(value: answerPreview, accent: accent)),
                   const SizedBox(width: AppSpacing.xs),
                   SizedBox(
                     width: 118,
@@ -792,7 +796,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
           ),
           child: Column(
             children: <Widget>[
-              PencilMascot(size: 84, mood: mood),
+              BuddyMascot(size: 84, mood: mood),
               const SizedBox(height: AppSpacing.md),
               Text('오늘의 등급', style: theme.textTheme.labelLarge),
               const SizedBox(height: AppSpacing.xxs),
@@ -911,7 +915,7 @@ class _TopBar extends StatelessWidget {
           height: 30,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: AppPalette.ink,
+            color: AppPalette.purple,
             borderRadius: BorderRadius.circular(9),
           ),
           // 유니코드 연필 문자는 기기 글꼴에 따라 빠질 수 있어 아이콘을 씁니다.
@@ -977,49 +981,6 @@ class _ToolButton extends StatelessWidget {
   }
 }
 
-class _AnswerPreview extends StatelessWidget {
-  const _AnswerPreview({required this.value, required this.accent});
-
-  final String? value;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final shown = value;
-    final hasValue = shown != null && shown.isNotEmpty;
-
-    return Container(
-      height: 58,
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-      decoration: BoxDecoration(
-        color: hasValue ? accent.withValues(alpha: 0.12) : AppPalette.cardSunk,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        border: Border.all(
-          color: hasValue ? accent.withValues(alpha: 0.45) : AppPalette.lineSoft,
-          width: 1.3,
-        ),
-      ),
-      child: Row(
-        children: <Widget>[
-          Text('읽은 답', style: theme.textTheme.labelSmall),
-          const SizedBox(width: AppSpacing.xs),
-          Expanded(
-            child: Text(
-              hasValue ? shown : '아직 없어요',
-              textAlign: TextAlign.right,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleLarge?.copyWith(
-                color: hasValue ? AppPalette.ink : AppPalette.faint,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _StatGrid extends StatelessWidget {
   const _StatGrid({required this.tiles});
 
@@ -1070,7 +1031,7 @@ class _CountdownOverlay extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const PencilMascot(size: 96, mood: MascotMood.cheer),
+              const BuddyMascot(size: 96, mood: MascotMood.cheer),
               const SizedBox(height: AppSpacing.lg),
               TweenAnimationBuilder<double>(
                 key: ValueKey<int>(value),
@@ -1078,23 +1039,7 @@ class _CountdownOverlay extends StatelessWidget {
                 duration: AppDuration.base,
                 curve: Curves.easeOutBack,
                 builder: (context, scale, child) => Transform.scale(scale: scale, child: child),
-                child: Container(
-                  width: 108,
-                  height: 108,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: AppPalette.card,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: accent, width: 3),
-                    boxShadow: const <BoxShadow>[
-                      BoxShadow(color: AppPalette.shadow, blurRadius: 24, offset: Offset(0, 10)),
-                    ],
-                  ),
-                  child: Text(
-                    '$value',
-                    style: theme.textTheme.displayLarge?.copyWith(fontSize: 56),
-                  ),
-                ),
+                child: NumberBubble(label: '$value', size: 124, color: accent),
               ),
               const SizedBox(height: AppSpacing.lg),
               Text('연필 준비!', style: theme.textTheme.titleLarge),

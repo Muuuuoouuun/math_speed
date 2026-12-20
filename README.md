@@ -6,7 +6,7 @@
 
 - `app/`: Flutter 클라이언트 코드
 - `functions/`: Firebase Cloud Functions 2nd gen
-- `docs/`: 아키텍처 및 데이터 설계 문서 (UI 규칙은 `docs/ui-design-system.md`)
+- `docs/`: 아키텍처 및 데이터 설계 문서 (UI 규칙은 `docs/ui-design-system.md`, 시안 병합은 `docs/design-merge.md`)
 - `firestore.rules`: Firestore 보안 규칙
 - `firestore.indexes.json`: Firestore 인덱스 정의
 
@@ -17,7 +17,7 @@
 - 손글씨 입력 캔버스와 ML Kit 연동용 서비스 래퍼
 - 랭크 세션 생성 / 제출 / 집계 갱신용 Cloud Functions 골격
 - 학교/지역/전체 리더보드 집계 스키마
-- 종이·연필 톤의 UI 디자인 시스템과 시작 → 플레이 → 결과 화면 흐름
+- 숫자 팡팡 캐릭터·톤에 손글씨 연습장을 합친 UI 디자인 시스템과 시작 → 플레이 → 결과 화면 흐름 ([병합 기록](docs/design-merge.md))
 - 랭크전 진행 화면과 학교/지역/전체 리더보드 표시
 - 4종 시간제 랭크전과 별도 시간제 순위
 - 연습 모드: 맞게 쓰면 자동으로 다음 문제, 5연속부터 불꽃(회복 시간 증가), 넘기기, 난이도별 최고 기록, 결과의 다시 볼 문제

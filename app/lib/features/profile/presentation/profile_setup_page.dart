@@ -101,7 +101,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
                     ),
                     child: Column(
                       children: <Widget>[
-                        const PencilMascot(size: 78),
+                        const BuddyMascot(size: 78),
                         const SizedBox(height: AppSpacing.md),
                         Text('학습 프로필', style: theme.textTheme.headlineMedium),
                         const SizedBox(height: AppSpacing.xxs),
