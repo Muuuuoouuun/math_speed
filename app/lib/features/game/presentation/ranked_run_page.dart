@@ -9,13 +9,14 @@ import '../../../core/widgets/paper_card.dart';
 import '../../../core/widgets/pencil_doodles.dart';
 import '../../ink/application/digital_ink_service.dart';
 import '../../ink/domain/ink_models.dart';
-import '../../ink/presentation/ink_canvas.dart';
 import '../../profile/domain/profile_catalog.dart';
 import '../application/ranked_run_controller.dart';
 import '../data/leaderboard_repository.dart';
 import '../data/ranked_session_repository.dart';
 import '../domain/leaderboard_models.dart';
 import 'widgets/game_pieces.dart';
+import 'widgets/play_board.dart';
+import 'widgets/stage_kit.dart';
 
 /// 랭크전 한 판을 진행하는 화면.
 ///
@@ -48,6 +49,9 @@ class _RankedRunPageState extends State<RankedRunPage> {
   final TextEditingController _fallbackController = TextEditingController();
   Timer? _recognitionDebounce;
   int _undoRevision = 0;
+  bool _typing = false;
+  String? _inkNotice;
+  Duration _longestTimeLeft = Duration.zero;
 
   String _leaderboardScope = 'school';
   Future<List<LeaderboardEntry>>? _leaderboardFuture;
@@ -89,20 +93,45 @@ class _RankedRunPageState extends State<RankedRunPage> {
     _controller.updateInk(strokes);
 
     _recognitionDebounce?.cancel();
+    if (strokes.isEmpty) {
+      _controller.updateRecognitionPreview('');
+      return;
+    }
+    final revision = _controller.clearRevision;
     _recognitionDebounce = Timer(const Duration(milliseconds: 90), () async {
-      final preview = await _digitalInkService?.recognize(
-        strokes,
-        writingAreaWidth: canvasSize.width,
-        writingAreaHeight: canvasSize.height,
-      );
-      if (!mounted || preview == null) return;
-      _controller.updateRecognitionPreview(preview.text);
+      try {
+        final preview = await _digitalInkService?.recognize(
+          strokes,
+          writingAreaWidth: canvasSize.width,
+          writingAreaHeight: canvasSize.height,
+        );
+        // 읽는 사이에 지웠거나 다음 문제로 넘어갔으면 앞 문제의 글씨입니다.
+        if (!mounted || preview == null || revision != _controller.clearRevision) return;
+        _controller.updateRecognitionPreview(preview.text);
+      } catch (_) {
+        if (!mounted || _typing) return;
+        _toggleTyping();
+        setState(() => _inkNotice = '손글씨 인식을 준비하지 못했어요');
+      }
     });
+  }
+
+  void _toggleTyping() {
+    setState(() {
+      _typing = !_typing;
+      _inkNotice = null;
+    });
+    _recognitionDebounce?.cancel();
+    _fallbackController.clear();
+    _controller
+      ..updateManualFallback('')
+      ..clearInk();
   }
 
   Future<void> _submit() async {
     final accepted = await _controller.submitCurrentProblem();
-    if (!accepted) return;
+    if (!accepted || !mounted) return;
+    _inkNotice = null;
     _fallbackController.clear();
     unawaited(HapticFeedback.selectionClick());
   }
@@ -206,208 +235,64 @@ class _RankedRunPageState extends State<RankedRunPage> {
   // ---------------------------------------------------------------- 플레이
 
   Widget _buildPlaying(BuildContext context) {
-    final theme = Theme.of(context);
-    final problem = _controller.currentProblem;
     final answered = _controller.answeredCount;
     final total = _controller.problemCount;
-    final isLast = answered == total - 1;
     final timeLeft = _controller.timeLeft ?? Duration.zero;
-    final answerPreview = _controller.recognizedText.isNotEmpty
-        ? _controller.recognizedText
-        : (_controller.manualFallback.isNotEmpty ? _controller.manualFallback : null);
-    final hasInk = _controller.inkMetrics.strokeCount > 0;
 
-    return ListView(
+    // 랭크전은 시간이 아니라 문제 수로 끝나서 점수판이 문제 수를 셉니다.
+    return PlayBoard(
       key: const ValueKey<String>('playing'),
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.gutter,
-        AppSpacing.md,
-        AppSpacing.gutter,
-        AppSpacing.xxl,
+      dial: TimeDial(
+        ratio: _dialRatio(timeLeft),
+        text: _formatDuration(timeLeft),
+        color: timeLeft.inSeconds <= 60 ? AppPalette.blush : AppPalette.purple,
       ),
-      children: <Widget>[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: <Widget>[
-            // 작은 화면에서 칩과 버튼이 한 줄에 다 못 들어가면 칩만 접히게 둡니다.
-            Expanded(
-              child: Wrap(
-                spacing: AppSpacing.xxs,
-                runSpacing: AppSpacing.xxs,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  PaperChip(label: '랭크전 레벨 ${_controller.level}', color: _accent, filled: true),
-                  PaperChip(
-                    label: _formatDuration(timeLeft),
-                    color: timeLeft.inSeconds <= 30 ? AppPalette.blush : AppPalette.muted,
-                    filled: timeLeft.inSeconds <= 30,
-                  ),
-                  if (_controller.localCombo >= 2)
-                    PaperChip(
-                      label: '${_controller.localCombo}연속',
-                      color: AppPalette.mint,
-                      filled: true,
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(width: AppSpacing.xxs),
-            TextButton.icon(
-              onPressed: _confirmGiveUp,
-              icon: const Icon(Icons.flag_outlined, size: 18),
-              label: const Text('그만'),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.md),
-
-        // 진행률. 랭크전은 시간이 아니라 문제 수로 끝납니다.
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(AppRadius.pill),
-                child: LinearProgressIndicator(
-                  value: _controller.progress,
-                  minHeight: 10,
-                  backgroundColor: AppPalette.paperDeep,
-                  valueColor: const AlwaysStoppedAnimation<Color>(_accent),
-                ),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            Text('${answered + 1} / $total', style: theme.textTheme.titleMedium),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.lg),
-
-        // 직전 문제 채점. 문제와 정규화 규칙이 서버와 똑같아서 여기서 미리
-        // 알려 줘도 최종 점수와 어긋나지 않습니다.
-        AnimatedSize(
-          duration: AppDuration.base,
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: _buildFeedback(),
-        ),
-
-        PaperCard(
-          accent: _accent,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.lg,
-            vertical: AppSpacing.xl,
-          ),
-          child: Column(
-            children: <Widget>[
-              SectionLabel(text: '${answered + 1}번째 문제', color: _accent),
-              const SizedBox(height: AppSpacing.md),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  problem?.prompt ?? '-',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.displayLarge,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.md),
-
-        PaperCard(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  const SectionLabel(text: '연습장', color: _accent),
-                  const Spacer(),
-                  _RankedTool(
-                    icon: Icons.undo_rounded,
-                    label: '되돌리기',
-                    onTap: hasInk ? () => setState(() => _undoRevision++) : null,
-                  ),
-                  const SizedBox(width: AppSpacing.xxs),
-                  _RankedTool(
-                    icon: Icons.cleaning_services_rounded,
-                    label: '지우기',
-                    onTap: hasInk ? _controller.clearInk : null,
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              SizedBox(
-                height: 248,
-                child: InkCanvas(
-                  clearRevision: _controller.clearRevision,
-                  undoRevision: _undoRevision,
-                  onInkChanged: _handleInkChanged,
-                  accent: _accent,
-                ),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Row(
-                children: <Widget>[
-                  Expanded(child: AnswerPreview(value: answerPreview, accent: _accent)),
-                  const SizedBox(width: AppSpacing.xs),
-                  SizedBox(
-                    width: 118,
-                    child: TextField(
-                      controller: _fallbackController,
-                      keyboardType: TextInputType.number,
-                      textAlign: TextAlign.center,
-                      decoration: const InputDecoration(
-                        hintText: '직접 입력',
-                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 17),
-                      ),
-                      onChanged: _controller.updateManualFallback,
-                      onSubmitted: (_) => _submit(),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.md),
-
-        FilledButton(
-          onPressed: _submit,
-          style: FilledButton.styleFrom(backgroundColor: _accent, foregroundColor: Colors.white),
-          child: Text(isLast ? '제출하기' : '다음 문제'),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Text(
-          '랭크전은 되돌아갈 수 없어요. 답을 내면 바로 다음 문제로 넘어가요.',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodyMedium,
-        ),
-      ],
+      plaque: ScorePlaque(
+        value: '${answered + 1} / $total',
+        caption: '난이도 ${_controller.level}',
+        ratio: _controller.progress,
+      ),
+      onClose: _confirmGiveUp,
+      prompt: _controller.currentProblem?.prompt ?? '-',
+      answer: _controller.recognizedText.isNotEmpty
+          ? _controller.recognizedText
+          : _controller.manualFallback,
+      feedback: _buildFeedback(),
+      notice: _inkNotice,
+      combo: _controller.localCombo,
+      clearRevision: _controller.clearRevision,
+      undoRevision: _undoRevision,
+      hasInk: _controller.inkMetrics.strokeCount > 0,
+      onInkChanged: _handleInkChanged,
+      onUndo: () => setState(() => _undoRevision++),
+      onClear: _controller.clearInk,
+      typing: _typing,
+      onToggleTyping: _toggleTyping,
+      textController: _fallbackController,
+      onTextChanged: _controller.updateManualFallback,
+      submitLabel: answered == total - 1 ? '제출하기' : '다음 문제',
+      onSubmit: _submit,
     );
   }
 
-  Widget _buildFeedback() {
+  /// 문제와 정규화 규칙이 서버와 똑같아서 여기서 미리 알려 줘도 최종 점수와
+  /// 어긋나지 않습니다.
+  PlayFeedback? _buildFeedback() {
     final correct = _controller.lastAnswerCorrect;
-    if (correct == null) {
-      return const SizedBox(width: double.infinity);
-    }
+    if (correct == null) return null;
+    return correct
+        ? PlayFeedback.correct(id: _controller.answeredCount)
+        : PlayFeedback.missed(
+            id: _controller.answeredCount,
+            expected: _controller.lastExpectedAnswer,
+          );
+  }
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.md),
-      child: FeedbackStamp(
-        key: ValueKey<int>(_controller.answeredCount),
-        tone: correct ? FeedbackTone.success : FeedbackTone.retry,
-        title: correct ? '잘했어요!' : '아쉬워요',
-        body: correct
-            ? '${_controller.localCorrectCount}문제째 맞혔어요'
-            : '정답은 ${_controller.lastExpectedAnswer == null ? '-' : wasAnswer(_controller.lastExpectedAnswer!)}',
-        trailing: correct
-            ? '${_controller.localCombo}연속'
-            : (_controller.lastSubmittedAnswer.isEmpty
-                ? '-'
-                : _controller.lastSubmittedAnswer),
-      ),
-    );
+  /// 처음 본 남은 시간을 가득 찬 고리로 삼습니다. 세션 길이는 서버가 정합니다.
+  double _dialRatio(Duration left) {
+    if (left > _longestTimeLeft) _longestTimeLeft = left;
+    if (_longestTimeLeft == Duration.zero) return 0;
+    return left.inMilliseconds / _longestTimeLeft.inMilliseconds;
   }
 
   // ------------------------------------------------------------------ 결과
@@ -521,7 +406,7 @@ class _RankedRunPageState extends State<RankedRunPage> {
   static String _formatDuration(Duration duration) {
     final minutes = duration.inMinutes;
     final seconds = duration.inSeconds % 60;
-    return '$minutes:${seconds.toString().padLeft(2, '0')} 남음';
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 }
 
@@ -664,43 +549,5 @@ class _LeaderboardPanel extends StatelessWidget {
       default:
         return '전체';
     }
-  }
-}
-
-class _RankedTool extends StatelessWidget {
-  const _RankedTool({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = onTap != null ? AppPalette.graphite : AppPalette.faint;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: color),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }

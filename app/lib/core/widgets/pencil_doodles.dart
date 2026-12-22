@@ -17,6 +17,7 @@ class BuddyMascot extends StatefulWidget {
     this.size = 96,
     this.bobbing = true,
     this.mood = MascotMood.happy,
+    this.shadow = true,
     super.key,
   });
 
@@ -24,6 +25,9 @@ class BuddyMascot extends StatefulWidget {
   final double size;
   final bool bobbing;
   final MascotMood mood;
+
+  /// 발밑 그림자. 어두운 무대 위에서는 얼룩처럼 보여서 끕니다.
+  final bool shadow;
 
   static const String helloAsset = 'assets/art/buddy-hello.png';
   static const String rocketAsset = 'assets/art/buddy-rocket.png';
@@ -95,17 +99,18 @@ class _BuddyMascotState extends State<BuddyMascot> with SingleTickerProviderStat
         child: Stack(
           alignment: Alignment.topCenter,
           children: <Widget>[
-            Positioned(
-              bottom: 0,
-              child: Container(
-                width: side * (0.5 - lift * 0.08),
-                height: 9,
-                decoration: BoxDecoration(
-                  color: AppPalette.purpleDeep.withValues(alpha: 0.12 - lift * 0.04),
-                  borderRadius: BorderRadius.circular(AppRadius.pill),
+            if (widget.shadow)
+              Positioned(
+                bottom: 0,
+                child: Container(
+                  width: side * (0.5 - lift * 0.08),
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: AppPalette.purpleDeep.withValues(alpha: 0.12 - lift * 0.04),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                  ),
                 ),
               ),
-            ),
             Transform.translate(offset: Offset(0, -lift * 8), child: picture),
           ],
         ),
@@ -205,63 +210,4 @@ class _PencilRulePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _PencilRulePainter oldDelegate) =>
       oldDelegate.color != color || oldDelegate.thickness != thickness;
-}
-
-/// 정답 연출에 쓰는 네 갈래 반짝임.
-class SparkleBurst extends StatelessWidget {
-  const SparkleBurst({
-    required this.progress,
-    this.color = AppPalette.gold,
-    super.key,
-  });
-
-  /// 0에서 1로 진행하는 애니메이션 값.
-  final double progress;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(painter: _SparklePainter(progress: progress, color: color));
-  }
-}
-
-class _SparklePainter extends CustomPainter {
-  const _SparklePainter({required this.progress, required this.color});
-
-  final double progress;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (progress <= 0 || progress >= 1) return;
-
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = size.shortestSide * (0.28 + (progress * 0.34));
-    final fade = (1 - progress).clamp(0.0, 1.0);
-    final paint = Paint()
-      ..color = color.withValues(alpha: fade * 0.85)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
-      ..strokeCap = StrokeCap.round;
-
-    for (var i = 0; i < 8; i++) {
-      final angle = (math.pi / 4) * i;
-      final inner = center + Offset(math.cos(angle), math.sin(angle)) * (radius * 0.62);
-      final outer = center + Offset(math.cos(angle), math.sin(angle)) * radius;
-      canvas.drawLine(inner, outer, paint);
-    }
-
-    canvas.drawCircle(
-      center,
-      radius * 1.05,
-      Paint()
-        ..color = color.withValues(alpha: fade * 0.35)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _SparklePainter oldDelegate) =>
-      oldDelegate.progress != progress || oldDelegate.color != color;
 }

@@ -63,17 +63,17 @@ void main() {
     expect(controller.gameMode, GameMode.fourOperations);
     expect(controller.isRunning, isTrue);
 
+    await tester.tap(find.byTooltip('키보드로 입력'));
+    await tester.pump();
     final input = find.byKey(const Key('time-attack-answer'));
-    await tester.ensureVisible(input);
     await tester.enterText(input, '${controller.currentProblem!.answer}');
     await tester.pump();
     now = now.add(const Duration(seconds: 2));
     final submit = find.byKey(const Key('time-attack-submit'));
-    await tester.ensureVisible(submit);
     await tester.tap(submit);
     await tester.pump();
     expect(controller.correctCount, 1);
-    expect(find.textContaining('정답!'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\+.*초')), findsOneWidget);
 
     now = now.add(Duration(milliseconds: controller.timeLeftMs + 1));
     controller.tick();

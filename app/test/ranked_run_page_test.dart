@@ -119,6 +119,17 @@ Future<void> _unmount(WidgetTester tester) async {
   await tester.pump();
 }
 
+Future<void> _answer(WidgetTester tester, String value) async {
+  if (find.byType(TextField).evaluate().isEmpty) {
+    await tester.tap(find.byTooltip('키보드로 입력'));
+    await tester.pump();
+  }
+  await tester.enterText(find.byType(TextField), value);
+  await tester.pump();
+  await tester.tap(find.textContaining(RegExp('다음 문제|제출하기')));
+  await _settle(tester);
+}
+
 /// 목록을 위로 밀어 [finder]가 만들어질 때까지 찾습니다.
 Future<void> _reveal(WidgetTester tester, Finder finder) async {
   for (var i = 0; i < 10 && finder.evaluate().isEmpty; i++) {
@@ -127,17 +138,6 @@ Future<void> _reveal(WidgetTester tester, Finder finder) async {
     await tester.pump(const Duration(milliseconds: 400));
   }
   expect(finder, findsOneWidget);
-}
-
-/// 목록을 맨 위로 되돌립니다. 작은 화면에서는 스크롤 위치에 따라 위쪽 항목이
-/// 아예 만들어지지 않기 때문에 필요합니다.
-Future<void> _toTop(WidgetTester tester) async {
-  final size = tester.view.physicalSize / tester.view.devicePixelRatio;
-  for (var i = 0; i < 10; i++) {
-    await tester.dragFrom(Offset(size.width / 2, 100), const Offset(0, 240));
-    await tester.pump(const Duration(milliseconds: 200));
-  }
-  await tester.pump(const Duration(milliseconds: 400));
 }
 
 void main() {
@@ -164,23 +164,15 @@ void main() {
       await _settle(tester);
 
       expect(find.text('1 / 3'), findsOneWidget);
-      expect(find.text('랭크전 레벨 1'), findsOneWidget);
+      expect(find.text('다음 문제'), findsOneWidget);
 
-      await _reveal(tester, find.text('다음 문제'));
-
-      // 한 문제 풀어 채점 스탬프가 뜬 상태에서도 넘치지 않아야 합니다.
-      await _reveal(tester, find.byType(TextField));
-      await tester.enterText(find.byType(TextField), '1');
-      await tester.pump();
-      await _reveal(tester, find.text('다음 문제'));
-      await tester.tap(find.text('다음 문제'));
-      await _settle(tester);
-      await _toTop(tester);
+      // 한 문제 풀어 결과가 뜬 상태에서도 넘치지 않아야 합니다.
+      await _answer(tester, '1');
 
       expect(find.text('2 / 3'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
-          (widget) => widget is Text && (widget.data == '잘했어요!' || widget.data == '아쉬워요'),
+          (widget) => widget is Text && RegExp('^정답!|^아깝다!').hasMatch(widget.data ?? ''),
         ),
         findsOneWidget,
       );
@@ -205,16 +197,7 @@ void main() {
     await _settle(tester);
 
     for (var i = 0; i < 2; i++) {
-      await _reveal(tester, find.byType(TextField));
-      await tester.enterText(find.byType(TextField), '${i + 1}');
-      await tester.pump();
-      await _reveal(tester, find.byWidgetPredicate(
-        (widget) => widget is Text && (widget.data == '다음 문제' || widget.data == '제출하기'),
-      ));
-      await tester.tap(find.byWidgetPredicate(
-        (widget) => widget is Text && (widget.data == '다음 문제' || widget.data == '제출하기'),
-      ));
-      await _settle(tester);
+      await _answer(tester, '${i + 1}');
     }
 
     expect(find.text('서버에 저장된 점수'), findsOneWidget);

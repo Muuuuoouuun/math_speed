@@ -2,10 +2,8 @@ import 'package:flutter/material.dart';
 
 /// 색 팔레트 — "숫자 팡팡 × 연필 계산".
 ///
-/// 바탕과 글자, 버튼은 숫자 팡팡(edu_arcade_game_1 아케이드)의 라벤더·보라·토마토
-/// 주황을 그대로 쓰고, 연습장(괘선·여백선)처럼 손글씨에 필요한 요소만 연필 계산에서
-/// 가져왔습니다. 이름은 예전 종이 테마와 같게 두어서, 화면 코드는 고치지 않고
-/// 값만 바꿔 톤을 옮겼습니다.
+/// 숫자 팡팡(edu_arcade_game_1 아케이드)의 라벤더·보라·토마토 주황입니다. 게임 무대에서만
+/// 쓰는 밤하늘·금테 색은 `stage_kit.dart`의 `StageColors`에 있습니다.
 class AppPalette {
   const AppPalette._();
 
@@ -21,7 +19,7 @@ class AppPalette {
   static const muted = Color(0xFF756296);
   static const faint = Color(0xFFB2A5CB);
 
-  // 선 — 연습장 괘선은 라벤더, 여백선은 주황
+  // 선
   static const line = Color(0xFFE4DAF8);
   static const lineSoft = Color(0xFFEFE9FC);
   static const rule = Color(0xFFE2D7FC);
@@ -46,8 +44,13 @@ class AppPalette {
   static const shadow = Color(0x1A5B2FC9);
   static const shadowSoft = Color(0x0D2C173F);
 
-  /// 게임 모드 순서대로 쓰는 강조색. 첫 모드는 브랜드 보라.
-  static const List<Color> crayons = <Color>[purple, sky, apricot, mint];
+  /// 게임 모드 순서대로 쓰는 색. 숫자 팡팡 보기 버블의 네 색입니다.
+  static const List<Color> crayons = <Color>[
+    Color(0xFFFF5A86),
+    Color(0xFFFFAD1F),
+    Color(0xFF3A9CF0),
+    Color(0xFF3FC26A),
+  ];
 }
 
 /// 여백 스케일.

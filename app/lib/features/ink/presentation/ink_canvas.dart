@@ -1,22 +1,22 @@
-import 'dart:math' as math;
-
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_tokens.dart';
-import '../../../core/widgets/paper_card.dart';
+import '../../../core/theme/app_theme.dart';
 import '../domain/ink_models.dart';
 
-/// 손글씨를 받는 연습장 영역.
+/// 손글씨를 받는 투명한 칸. 어두운 무대 위에 빛나는 하얀 글씨로 씁니다.
+///
+/// 손가락이 닿는 순간 입력을 독점합니다. 스크롤에 양보하면 "1" 같은 세로획이
+/// 글씨가 아니라 화면 스크롤로 처리되고, 획 앞부분도 잘립니다.
 ///
 /// 획은 중간점을 지나는 2차 베지에로 이어 붙여 각지지 않게 만들고,
-/// 같은 경로를 옅게 한 번 더 겹쳐 연필심이 번진 질감을 냅니다.
+/// 같은 경로를 넓고 옅게 한 번 더 겹쳐 빛이 번지게 합니다.
 class InkCanvas extends StatefulWidget {
   const InkCanvas({
     required this.clearRevision,
     required this.onInkChanged,
     this.undoRevision = 0,
     this.hint = '여기에 답을 써 보세요',
-    this.accent = AppPalette.mint,
     super.key,
   });
 
@@ -29,8 +29,9 @@ class InkCanvas extends StatefulWidget {
   /// 획 목록과 함께 캔버스 크기를 넘깁니다. 인식기는 필기 영역 크기를 알아야
   /// 글자 비율을 제대로 잡습니다.
   final void Function(List<InkStrokeData> strokes, Size canvasSize) onInkChanged;
+
+  /// 아무것도 쓰지 않았을 때의 안내. 비우면 그리지 않습니다.
   final String hint;
-  final Color accent;
 
   @override
   State<InkCanvas> createState() => _InkCanvasState();
@@ -39,6 +40,9 @@ class InkCanvas extends StatefulWidget {
 class _InkCanvasState extends State<InkCanvas> {
   final List<InkStrokeData> _strokes = <InkStrokeData>[];
   List<InkPointData> _activePoints = <InkPointData>[];
+
+  /// 지금 쓰고 있는 손가락. 둘째 손가락이나 손바닥은 무시합니다.
+  int? _activePointer;
 
   /// 획 목록은 제자리에서 바뀌기 때문에 리스트 비교만으로는 다시 그릴 시점을
   /// 알 수 없습니다. 변경할 때마다 올리는 이 값으로 판단합니다.
@@ -51,6 +55,7 @@ class _InkCanvasState extends State<InkCanvas> {
     if (oldWidget.clearRevision != widget.clearRevision) {
       _strokes.clear();
       _activePoints = <InkPointData>[];
+      _activePointer = null;
       _revision++;
       return;
     }
@@ -72,40 +77,31 @@ class _InkCanvasState extends State<InkCanvas> {
     return box?.size ?? Size.zero;
   }
 
-  void _beginStroke(DragStartDetails details) {
-    final box = context.findRenderObject() as RenderBox?;
-    final localPosition = box?.globalToLocal(details.globalPosition) ?? Offset.zero;
-    _activePoints = <InkPointData>[
-      InkPointData(
-        x: localPosition.dx,
-        y: localPosition.dy,
-        t: DateTime.now().millisecondsSinceEpoch,
-      ),
-    ];
-    _revision++;
-    setState(() {});
+  void _beginStroke(PointerDownEvent event) {
+    if (_activePointer != null) return;
+    _activePointer = event.pointer;
+    _activePoints = <InkPointData>[_pointAt(event.localPosition)];
+    setState(() => _revision++);
   }
 
-  void _appendPoint(DragUpdateDetails details) {
-    final box = context.findRenderObject() as RenderBox?;
-    final localPosition = box?.globalToLocal(details.globalPosition) ?? Offset.zero;
-    _activePoints = <InkPointData>[
-      ..._activePoints,
-      InkPointData(
-        x: localPosition.dx,
-        y: localPosition.dy,
-        t: DateTime.now().millisecondsSinceEpoch,
-      ),
-    ];
-    _revision++;
-    setState(() {});
+  void _appendPoint(PointerMoveEvent event) {
+    if (event.pointer != _activePointer) return;
+    _activePoints.add(_pointAt(event.localPosition));
+    setState(() => _revision++);
   }
 
-  void _endStroke([DragEndDetails? _]) {
+  InkPointData _pointAt(Offset position) => InkPointData(
+        x: position.dx,
+        y: position.dy,
+        t: DateTime.now().millisecondsSinceEpoch,
+      );
+
+  void _endStroke(PointerEvent event) {
+    if (event.pointer != _activePointer) return;
+    _activePointer = null;
     if (_activePoints.length < 2) {
       _activePoints = <InkPointData>[];
-      _revision++;
-      setState(() {});
+      setState(() => _revision++);
       return;
     }
 
@@ -121,20 +117,29 @@ class _InkCanvasState extends State<InkCanvas> {
     final previewStroke = _activePoints.length > 1 ? InkStrokeData(points: _activePoints) : null;
     final isEmpty = _strokes.isEmpty && previewStroke == null;
 
-    return GestureDetector(
-      onPanStart: _beginStroke,
-      onPanUpdate: _appendPoint,
-      onPanEnd: _endStroke,
-      child: RepaintBoundary(
-        child: CustomPaint(
-          painter: _InkPainter(
-            revision: _revision,
-            strokes: _strokes,
-            previewStroke: previewStroke,
-            hint: isEmpty ? widget.hint : null,
-            accent: widget.accent,
+    return RawGestureDetector(
+      gestures: <Type, GestureRecognizerFactory>{
+        EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+          EagerGestureRecognizer.new,
+          (_) {},
+        ),
+      },
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: _beginStroke,
+        onPointerMove: _appendPoint,
+        onPointerUp: _endStroke,
+        onPointerCancel: _endStroke,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _InkPainter(
+              revision: _revision,
+              strokes: _strokes,
+              previewStroke: previewStroke,
+              hint: isEmpty ? widget.hint : null,
+            ),
+            size: Size.infinite,
           ),
-          size: Size.infinite,
         ),
       ),
     );
@@ -147,31 +152,22 @@ class _InkPainter extends CustomPainter {
     required this.strokes,
     required this.previewStroke,
     required this.hint,
-    required this.accent,
   });
 
   final int revision;
   final List<InkStrokeData> strokes;
   final InkStrokeData? previewStroke;
   final String? hint;
-  final Color accent;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rrect = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      const Radius.circular(AppRadius.md),
-    );
-
-    canvas.drawRRect(rrect, Paint()..color = AppPalette.cardSunk);
     canvas.save();
-    canvas.clipRRect(rrect);
+    canvas.clipRect(Offset.zero & size);
 
-    final guideBox = _paintGuides(canvas, size);
-    _paintHint(canvas, size, guideBox);
+    _paintHint(canvas, size);
 
     // Optimization: 입력 지연이 바로 체감되므로 획 목록만 다시 그리고,
-    // 질감은 같은 경로를 한 번 더 옅게 겹치는 방식으로 싸게 처리합니다.
+    // 빛 번짐은 같은 경로를 한 번 더 옅게 겹치는 방식으로 싸게 처리합니다.
     for (final stroke in strokes) {
       _drawStroke(canvas, stroke);
     }
@@ -181,90 +177,9 @@ class _InkPainter extends CustomPainter {
     }
 
     canvas.restore();
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..color = AppPalette.line
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.3,
-    );
   }
 
-  /// 안내선을 그리고, 글씨를 앉힐 상자 영역을 돌려줍니다.
-  Rect _paintGuides(Canvas canvas, Size size) {
-    // 가로 괘선.
-    final rulePaint = Paint()
-      ..color = AppPalette.rule.withValues(alpha: 0.75)
-      ..strokeWidth = 1;
-    for (var y = 34.0; y < size.height - 10; y += 34) {
-      canvas.drawLine(Offset(16, y), Offset(size.width - 16, y), rulePaint);
-    }
-
-    // 글자를 앉힐 기준선과 안내 상자.
-    final boxHeight = size.height * 0.56;
-    final box = Rect.fromCenter(
-      center: Offset(size.width / 2, size.height / 2),
-      width: size.width * 0.52,
-      height: boxHeight,
-    );
-    canvas.drawPath(
-      dashPath(
-        Path()..addRRect(RRect.fromRectAndRadius(box, const Radius.circular(AppRadius.sm))),
-        dash: 6,
-        gap: 6,
-      ),
-      Paint()
-        ..color = accent.withValues(alpha: 0.30)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4,
-    );
-    canvas.drawLine(
-      Offset(box.left + 10, box.bottom - (boxHeight * 0.18)),
-      Offset(box.right - 10, box.bottom - (boxHeight * 0.18)),
-      Paint()
-        ..color = accent.withValues(alpha: 0.24)
-        ..strokeWidth = 1.2,
-    );
-
-    // 모서리 장식.
-    final cornerPaint = Paint()
-      ..color = AppPalette.line
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round;
-    const inset = 12.0;
-    const arm = 14.0;
-    for (final corner in <List<Offset>>[
-      <Offset>[const Offset(inset, inset + arm), const Offset(inset, inset), const Offset(inset + arm, inset)],
-      <Offset>[
-        Offset(size.width - inset - arm, inset),
-        Offset(size.width - inset, inset),
-        Offset(size.width - inset, inset + arm),
-      ],
-      <Offset>[
-        Offset(inset, size.height - inset - arm),
-        Offset(inset, size.height - inset),
-        Offset(inset + arm, size.height - inset),
-      ],
-      <Offset>[
-        Offset(size.width - inset - arm, size.height - inset),
-        Offset(size.width - inset, size.height - inset),
-        Offset(size.width - inset, size.height - inset - arm),
-      ],
-    ]) {
-      canvas.drawPath(
-        Path()
-          ..moveTo(corner[0].dx, corner[0].dy)
-          ..lineTo(corner[1].dx, corner[1].dy)
-          ..lineTo(corner[2].dx, corner[2].dy),
-        cornerPaint,
-      );
-    }
-
-    return box;
-  }
-
-  void _paintHint(Canvas canvas, Size size, Rect guideBox) {
+  void _paintHint(Canvas canvas, Size size) {
     final text = hint;
     if (text == null || text.isEmpty) return;
 
@@ -272,18 +187,19 @@ class _InkPainter extends CustomPainter {
       text: TextSpan(
         text: text,
         style: TextStyle(
-          color: AppPalette.faint.withValues(alpha: 0.85),
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.4,
+          color: Colors.white.withValues(alpha: 0.7),
+          fontFamily: kDisplayFont,
+          fontFamilyFallback: kDisplayFallback,
+          fontSize: 20,
         ),
       ),
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: size.width - 40);
 
-    // 기준선과 겹치지 않게 안내 상자 바로 아래에 둡니다.
-    final top = math.min(guideBox.bottom + 10, size.height - painter.height - 12);
-    painter.paint(canvas, Offset((size.width - painter.width) / 2, top));
+    painter.paint(
+      canvas,
+      Offset((size.width - painter.width) / 2, size.height * 0.84 - painter.height / 2),
+    );
   }
 
   void _drawStroke(Canvas canvas, InkStrokeData stroke) {
@@ -292,22 +208,22 @@ class _InkPainter extends CustomPainter {
 
     final path = _smoothPath(points);
 
-    // 번짐 → 본선 순서로 겹쳐 연필 질감을 만듭니다.
+    // 번지는 빛 → 하얀 본선 순서로 겹칩니다.
     canvas.drawPath(
       path,
       Paint()
-        ..color = AppPalette.ink.withValues(alpha: 0.16)
+        ..color = const Color(0x66C3A6FF)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 7.2
+        ..strokeWidth = 18
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
     );
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xFF3A3630)
+        ..color = Colors.white
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 4.6
+        ..strokeWidth = 8
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
     );
@@ -338,7 +254,6 @@ class _InkPainter extends CustomPainter {
   bool shouldRepaint(covariant _InkPainter oldDelegate) {
     return oldDelegate.revision != revision ||
         oldDelegate.previewStroke != previewStroke ||
-        oldDelegate.hint != hint ||
-        oldDelegate.accent != accent;
+        oldDelegate.hint != hint;
   }
 }

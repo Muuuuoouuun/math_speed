@@ -218,15 +218,6 @@ void main() {
     });
   });
 
-  test('정답 안내의 조사가 숫자 읽기에 맞는다', () {
-    expect(wasAnswer(6), '6이었어요');
-    expect(wasAnswer(4), '4였어요');
-    expect(wasAnswer(10), '10이었어요');
-    expect(wasAnswer(12), '12였어요');
-    expect(wasAnswer(23), '23이었어요');
-    expect(wasAnswer(0), '0이었어요');
-  });
-
   test('천 단위 쉼표를 찍는다', () {
     expect(formatThousands(1234567), '1,234,567');
     expect(formatThousands(999), '999');

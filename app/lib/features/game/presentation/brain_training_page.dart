@@ -6,11 +6,9 @@ import 'package:flutter/services.dart';
 import '../../../core/bootstrap/app_environment.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/paper_backdrop.dart';
-import '../../../core/widgets/paper_card.dart';
 import '../../../core/widgets/pencil_doodles.dart';
 import '../../ink/application/digital_ink_service.dart';
 import '../../ink/domain/ink_models.dart';
-import '../../ink/presentation/ink_canvas.dart';
 import '../../profile/domain/player_profile.dart';
 import '../../profile/domain/profile_catalog.dart';
 import '../../time_attack/presentation/time_attack_page.dart';
@@ -20,7 +18,9 @@ import '../domain/game_mode.dart';
 import '../domain/practice_rules.dart';
 import 'ranked_run_page.dart';
 import 'widgets/game_pieces.dart';
-import 'widgets/timer_gauge.dart';
+import 'widgets/play_board.dart';
+import 'widgets/stage_kit.dart';
+import 'widgets/start_stage.dart';
 
 class BrainTrainingPage extends StatefulWidget {
   const BrainTrainingPage({
@@ -29,6 +29,7 @@ class BrainTrainingPage extends StatefulWidget {
     this.onProfileUpdated,
     this.clock,
     this.recordStore,
+    this.digitalInkService,
     super.key,
   });
 
@@ -42,17 +43,21 @@ class BrainTrainingPage extends StatefulWidget {
   /// 난이도별 최고 기록 저장소. 비워 두면 기기 저장소를 씁니다.
   final PracticeRecordStore? recordStore;
 
+  /// 손글씨 인식기. 비워 두면 기기 인식기를 씁니다.
+  final DigitalInkService? digitalInkService;
+
   @override
   State<BrainTrainingPage> createState() => _BrainTrainingPageState();
 }
 
-class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProviderStateMixin {
+class _BrainTrainingPageState extends State<BrainTrainingPage> {
   late final GameSessionController _controller = GameSessionController(
     clock: widget.clock,
     onRoundFinished: _handleRoundFinished,
   );
   late final PracticeRecordStore _recordStore = widget.recordStore ?? DevicePracticeRecordStore();
-  final DigitalInkService _digitalInkService = DigitalInkService(languageCode: 'ko');
+  late final DigitalInkService _digitalInkService =
+      widget.digitalInkService ?? DigitalInkService(languageCode: 'ko');
   final TextEditingController _fallbackController = TextEditingController();
 
   Timer? _recognitionDebounce;
@@ -69,28 +74,21 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
   /// 되돌리기를 누른 횟수. 캔버스는 이 값이 바뀔 때 마지막 획을 지웁니다.
   int _undoRevision = 0;
 
+  /// 쓰는 칸 대신 키보드 입력 칸을 보여 줄지.
+  bool _typing = false;
+
+  /// 손글씨 인식이 안 될 때의 안내. 답을 한 번 내면 사라집니다.
+  String? _inkNotice;
+
   /// 3-2-1 카운트다운. null이면 표시하지 않습니다.
   int? _countdown;
 
   /// 랭크전에서 고른 난이도(1~10).
   int _rankedLevel = 1;
 
-  // 지연 초기화로 두면 시작 화면만 보고 나갔을 때 dispose 시점에 컨트롤러가
-  // 처음 만들어지면서 터집니다. initState에서 미리 만들어 둡니다.
-  late final AnimationController _sparkleController;
-  late final AnimationController _pulseController;
-
   @override
   void initState() {
     super.initState();
-    _sparkleController = AnimationController(
-      vsync: this,
-      duration: AppDuration.stamp,
-    );
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    )..repeat(reverse: true);
     unawaited(_warmupModel());
     unawaited(_loadBests());
   }
@@ -123,8 +121,30 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
     try {
       await _digitalInkService.ensureModelDownloaded();
     } catch (_) {
-      // 모델 다운로드에 실패해도 직접 입력으로 계속 진행할 수 있게 조용히 넘어갑니다.
+      _fallBackToTyping();
     }
+  }
+
+  /// 손글씨를 읽을 수 없으면 키보드 입력으로 바꿔 판이 멈추지 않게 합니다.
+  void _fallBackToTyping() {
+    if (!mounted || _typing) return;
+    _toggleTyping();
+    setState(() => _inkNotice = '손글씨 인식을 준비하지 못했어요');
+  }
+
+  void _toggleTyping() {
+    setState(() {
+      _typing = !_typing;
+      _inkNotice = null;
+    });
+    _autoSubmitTimer?.cancel();
+    _recognitionDebounce?.cancel();
+    _fallbackController.clear();
+    _controller
+      ..updateManualFallback('')
+      ..clearInk();
+    // 처음에 모델을 못 받았더라도, 펜으로 돌아오면 다시 받아 봅니다.
+    if (!_typing) unawaited(_warmupModel());
   }
 
   @override
@@ -132,15 +152,15 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
     _recognitionDebounce?.cancel();
     _countdownTimer?.cancel();
     _autoSubmitTimer?.cancel();
-    _sparkleController.dispose();
-    _pulseController.dispose();
     _fallbackController.dispose();
     _controller.dispose();
     unawaited(_digitalInkService.dispose());
     super.dispose();
   }
 
-  Color get _accent => AppPalette.crayons[_controller.gameMode.index % AppPalette.crayons.length];
+  int get _bestScore => _bests[_controller.gameMode]?.brainScore ?? 0;
+
+  String get _goal => _bestScore > 0 ? '최고 ${formatThousands(_bestScore)}점' : '첫 기록 만들기';
 
   Future<void> _handleInkChanged(List<InkStrokeData> strokes, Size canvasSize) async {
     final pointCount = strokes.fold<int>(0, (sum, stroke) => sum + stroke.points.length);
@@ -149,17 +169,27 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
     );
 
     _recognitionDebounce?.cancel();
+    if (strokes.isEmpty) {
+      _controller.updateRecognitionPreview('');
+      return;
+    }
+    final revision = _controller.clearRevision;
     _recognitionDebounce = Timer(const Duration(milliseconds: 90), () async {
       // Optimization: 손글씨 인식을 획마다 바로 부르면 플러그인 채널이 밀리므로
       // 짧은 debounce로 마지막 입력만 넘깁니다.
-      final preview = await _digitalInkService.recognize(
-        strokes,
-        writingAreaWidth: canvasSize.width,
-        writingAreaHeight: canvasSize.height,
-      );
-      if (!mounted || preview == null) return;
-      _controller.updateRecognitionPreview(preview.text);
-      _scheduleAutoSubmit();
+      try {
+        final preview = await _digitalInkService.recognize(
+          strokes,
+          writingAreaWidth: canvasSize.width,
+          writingAreaHeight: canvasSize.height,
+        );
+        // 읽는 사이에 지웠거나 다음 문제로 넘어갔으면 앞 문제의 글씨입니다.
+        if (!mounted || preview == null || revision != _controller.clearRevision) return;
+        _controller.updateRecognitionPreview(preview.text);
+        _scheduleAutoSubmit();
+      } catch (_) {
+        _fallBackToTyping();
+      }
     });
   }
 
@@ -184,6 +214,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
   void _passCurrentProblem() {
     _autoSubmitTimer?.cancel();
     if (!_controller.passCurrentProblem()) return;
+    _inkNotice = null;
     _fallbackController.clear();
     unawaited(HapticFeedback.lightImpact());
   }
@@ -212,9 +243,9 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
     final submitted = _controller.submitCurrentProblem();
     if (!submitted) return;
 
+    _inkNotice = null;
     _fallbackController.clear();
     if (_controller.lastAttemptCorrect == true) {
-      _sparkleController.forward(from: 0);
       unawaited(HapticFeedback.mediumImpact());
     } else {
       unawaited(HapticFeedback.heavyImpact());
@@ -263,21 +294,16 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
           child: AnimatedBuilder(
             animation: _controller,
             builder: (context, _) {
-              return Stack(
-                children: <Widget>[
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
-                      child: AnimatedSwitcher(
-                        duration: AppDuration.base,
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeIn,
-                        child: _buildPhaseView(context),
-                      ),
-                    ),
+              return Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
+                  child: AnimatedSwitcher(
+                    duration: AppDuration.base,
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeIn,
+                    child: _buildPhaseView(context),
                   ),
-                  if (_countdown != null) _CountdownOverlay(value: _countdown!, accent: _accent),
-                ],
+                ),
               );
             },
           ),
@@ -287,6 +313,18 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
   }
 
   Widget _buildPhaseView(BuildContext context) {
+    final countdown = _countdown;
+    if (countdown != null) {
+      return Padding(
+        key: const ValueKey<String>('countdown'),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 17),
+        child: CountdownStage(
+          value: countdown,
+          title: _controller.gameModeConfig.label,
+          goal: _goal,
+        ),
+      );
+    }
     switch (_controller.phase) {
       case RoundPhase.ready:
         return _buildReadyView(context);
@@ -299,790 +337,465 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> with TickerProvid
 
   // --------------------------------------------------------------- 시작 화면
 
+  /// 캐릭터, 난이도, 시작 버튼만 한 화면에 둡니다. 규칙과 랭크전은 누를 때만
+  /// 아래에서 올라옵니다.
   Widget _buildReadyView(BuildContext context) {
-    final theme = Theme.of(context);
-    final profile = widget.profile;
-    final accent = _accent;
-
-    return ListView(
+    return Padding(
       key: const ValueKey<String>('ready'),
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.gutter,
-        AppSpacing.lg,
-        AppSpacing.gutter,
-        AppSpacing.xxl,
-      ),
-      children: <Widget>[
-        _TopBar(
-          online: widget.environment.firebaseReady,
-          trailing: profile == null
-              ? null
-              : PaperChip(label: profile.displayName, color: accent, filled: true),
-        ),
-        const SizedBox(height: AppSpacing.xl),
-
-        // 표지. 마스코트와 제목만 두고 주변을 넉넉히 비웠습니다.
-        PaperCard(
-          accent: accent,
-          tapeLabel: '오늘의 연습',
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.xl,
-            AppSpacing.lg,
-            AppSpacing.lg,
-          ),
-          child: Column(
-            children: <Widget>[
-              const BuddyMascot(size: 92),
-              const SizedBox(height: AppSpacing.md),
-              Text('연필 계산', style: theme.textTheme.headlineMedium),
-              const SizedBox(height: AppSpacing.xxs),
-              SizedBox(
-                width: 132,
-                child: PencilRule(color: accent.withValues(alpha: 0.55)),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                '연필로 또박또박 쓰면서\n계산 속도를 늘려 보는 연습장이에요.',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyLarge?.copyWith(color: AppPalette.graphite),
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              const Wrap(
-                spacing: AppSpacing.xs,
-                runSpacing: AppSpacing.xs,
-                alignment: WrapAlignment.center,
-                children: <Widget>[
-                  PaperChip(label: '맞히면 시간 회복'),
-                  PaperChip(label: '5연속부터 불꽃'),
-                  PaperChip(label: '맞게 쓰면 바로 다음'),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xl),
-
-        const SectionHeading(label: 'STEP 1', title: '난이도를 골라요'),
-        const SizedBox(height: AppSpacing.sm),
-        ...GameModeConfig.all.map((config) {
-          final crayon = AppPalette.crayons[config.mode.index % AppPalette.crayons.length];
-          return Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-            child: ModeCard(
-              label: config.label,
-              description: config.description,
-              initialTimeMs: config.initialTimeMs,
-              bonusTimeMs: config.bonusTimeMs,
-              modeIndex: config.mode.index,
-              accent: crayon,
-              selected: _controller.gameMode == config.mode,
-              bestScore: _bests[config.mode]?.brainScore,
-              onTap: () {
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      child: Column(
+        children: <Widget>[
+          Expanded(
+            child: StartStage(
+              title: '연필 계산',
+              options: <ModeOption>[
+                for (final config in GameModeConfig.all)
+                  ModeOption(
+                    label: config.label,
+                    detail: '${config.description} · ${(config.initialTimeMs / 1000).round()}초',
+                  ),
+              ],
+              selectedIndex: _controller.gameMode.index,
+              onSelected: (index) {
                 unawaited(HapticFeedback.selectionClick());
-                _controller.setGameMode(config.mode);
+                _controller.setGameMode(GameModeConfig.all[index].mode);
               },
+              goal: _goal,
+              onStart: _startCountdown,
             ),
-          );
-        }),
-        const SizedBox(height: AppSpacing.lg),
-
-        const SectionHeading(label: 'STEP 2', title: '규칙은 이렇게'),
-        const SizedBox(height: AppSpacing.sm),
-        const PaperCard(
-          stitched: false,
-          elevated: false,
-          padding: EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: 16),
+          Row(
             children: <Widget>[
-              NoteLine(text: '시간이 0이 되면 그 판은 끝나요.'),
-              NoteLine(text: '정답을 맞힐 때마다 시간이 조금씩 돌아와요.'),
-              NoteLine(text: '맞게 쓰면 버튼을 누르지 않아도 바로 넘어가요.'),
-              NoteLine(text: '5연속부터 불꽃! 돌아오는 시간이 늘어나요.'),
-              NoteLine(text: '막히면 넘기기. 대신 2초가 줄어요.'),
-              NoteLine(text: '속도와 정확도를 함께 봐서 등급을 매겨요.'),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xl),
-
-        FilledButton(
-          onPressed: _startCountdown,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              const Icon(Icons.play_arrow_rounded, size: 22),
-              const SizedBox(width: AppSpacing.xs),
-              Text('${_controller.gameModeConfig.label} 시작하기'),
-            ],
-          ),
-        ),
-
-        if (profile != null) ...<Widget>[
-          const SizedBox(height: AppSpacing.lg),
-          Wrap(
-            spacing: AppSpacing.xs,
-            runSpacing: AppSpacing.xs,
-            alignment: WrapAlignment.center,
-            children: <Widget>[
-              PaperChip(label: schoolNameFor(profile.schoolId)),
-              PaperChip(label: regionNameFor(profile.regionCode)),
-              PaperChip(label: '${profile.grade}학년'),
+              Expanded(child: KeyButton(label: '규칙', width: double.infinity, onTap: _openRules)),
+              const SizedBox(width: 12),
+              Expanded(child: KeyButton(label: '랭크전', width: double.infinity, onTap: _openRankedSheet)),
             ],
           ),
         ],
+      ),
+    );
+  }
 
-        // 랭크전. 연습과 규칙이 달라서 따로 떼어 두고, 참여 조건이 안 되면
-        // 버튼을 잠그는 대신 왜 안 되는지 적어 둡니다.
-        const SizedBox(height: AppSpacing.xxl),
-        const SectionHeading(label: 'RANKED', title: '랭크전', accent: AppPalette.gold),
-        const SizedBox(height: AppSpacing.sm),
-        _RankedEntryCard(
-          level: _rankedLevel,
+  Future<void> _openSheet(Widget child) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: AppPalette.card,
+      constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.gutter,
+            0,
+            AppSpacing.gutter,
+            AppSpacing.gutter,
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  void _openRules() {
+    unawaited(_openSheet(const _RulesSheet()));
+  }
+
+  void _openRankedSheet() {
+    final profile = widget.profile;
+    unawaited(
+      _openSheet(
+        _RankedSheet(
+          initialLevel: _rankedLevel,
           available: widget.environment.firebaseReady && (profile?.isComplete ?? false),
           blockedReason: widget.environment.firebaseReady
               ? '학교와 지역을 저장하면 랭크전에 참여할 수 있어요.'
               : '지금은 오프라인이라 랭크전을 열 수 없어요.',
-          onLevelChanged: (value) => setState(() => _rankedLevel = value),
-          onStart: _openRankedRun,
+          belongsTo: profile == null
+              ? null
+              : '${schoolNameFor(profile.schoolId)} · ${regionNameFor(profile.regionCode)} · ${profile.grade}학년',
+          onStart: (level) {
+            _rankedLevel = level;
+            Navigator.of(context).pop();
+            unawaited(_openRankedRun());
+          },
+          onOpenTimeAttack: () {
+            Navigator.of(context).pop();
+            unawaited(_openTimeAttack());
+          },
         ),
-        const SizedBox(height: AppSpacing.md),
-        PaperCard(
-          accent: AppPalette.mint,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text('시간제 랭크전', style: theme.textTheme.titleLarge),
-              const SizedBox(height: AppSpacing.xs),
-              const Text('네 가지 모드에서 정답을 맞혀 시간을 늘려요.\n시간제 기록은 별도 순위에 반영돼요.'),
-              const SizedBox(height: AppSpacing.md),
-              OutlinedButton.icon(
-                onPressed: widget.environment.firebaseReady && (profile?.isComplete ?? false)
-                    ? _openTimeAttack
-                    : null,
-                icon: const Icon(Icons.timer_outlined),
-                label: const Text('시간제 랭크전 열기'),
-              ),
-            ],
-          ),
-        ),
-      ],
+      ),
     );
   }
 
   // -------------------------------------------------------------- 플레이 화면
 
   Widget _buildPlayingView(BuildContext context) {
-    final theme = Theme.of(context);
-    final accent = _accent;
     final ratio = _controller.timeRatio;
-    final urgency = urgencyColor(ratio);
-    final current = _controller.currentProblem;
-    final score = _controller.scoreBreakdown;
-    final answerPreview = _controller.recognizedText.isNotEmpty
-        ? _controller.recognizedText
-        : (_controller.manualFallback.isNotEmpty ? _controller.manualFallback : null);
-    final hasInk = _controller.currentInkMetrics.strokeCount > 0;
+    final score = _controller.scoreBreakdown.brainScore;
+    final best = _bestScore;
 
-    return ListView(
+    return PlayBoard(
       key: const ValueKey<String>('playing'),
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.gutter,
-        AppSpacing.md,
-        AppSpacing.gutter,
-        AppSpacing.xxl,
+      dial: TimeDial(
+        ratio: ratio,
+        text: _controller.formatTimeLeft(),
+        color: urgencyColor(ratio),
       ),
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            // 왼쪽 칩 묶음이 남는 폭을 전부 씁니다. Spacer와 나눠 가지면
-            // 연속 정답 칩이 반쯤에서 잘립니다.
-            Expanded(
-              child: Row(
-                children: <Widget>[
-                  PaperChip(label: _controller.gameModeConfig.label, color: accent, filled: true),
-                  if (_controller.currentCombo >= 2) ...<Widget>[
-                    const SizedBox(width: AppSpacing.xxs),
-                    Flexible(
-                      child: ComboChip(
-                        combo: _controller.currentCombo,
-                        fireLevel: _controller.fireLevel,
-                        multiplier: _controller.nextBonusMultiplier,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            TextButton.icon(
-              onPressed: _quitToReady,
-              icon: const Icon(Icons.close_rounded, size: 18),
-              label: const Text('그만두기'),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.md),
-
-        // 시계. 위아래 여백을 크게 둬서 시선이 먼저 여기에 닿게 합니다.
-        Center(
-          child: AnimatedBuilder(
-            animation: _pulseController,
-            builder: (context, _) {
-              final pulse = ratio < 0.25 ? _pulseController.value : 0.0;
-              return Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.center,
-                children: <Widget>[
-                  TimerGauge(
-                    ratio: ratio,
-                    timeText: _controller.formatTimeLeft(),
-                    color: urgency,
-                    pulse: pulse,
-                  ),
-                  if (_controller.lastAttemptCorrect != null)
-                    Positioned(
-                      top: -4,
-                      right: -34,
-                      child: TimeDeltaPopup(
-                        key: ValueKey<int>(_controller.attemptCount),
-                        deltaMs: _controller.lastAttemptCorrect!
-                            ? _controller.lastBonusAwardedMs
-                            : (_controller.lastWasPass ? -PracticeRules.passPenaltyMs : 0),
-                        boosted: _controller.lastBonusMultiplier > 1,
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: AppSpacing.lg),
-
-        // 문제.
-        Stack(
-          alignment: Alignment.center,
-          children: <Widget>[
-            PaperCard(
-              accent: accent,
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.lg,
-                vertical: AppSpacing.xl,
-              ),
-              child: Column(
-                children: <Widget>[
-                  SectionLabel(text: '${score.attemptCount + 1}번째 문제', color: accent),
-                  const SizedBox(height: AppSpacing.md),
-                  AnimatedSwitcher(
-                    duration: AppDuration.quick,
-                    transitionBuilder: (child, animation) => FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(0, 0.18),
-                          end: Offset.zero,
-                        ).animate(animation),
-                        child: child,
-                      ),
-                    ),
-                    child: FittedBox(
-                      key: ValueKey<String>(current?.prompt ?? '-'),
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        current?.prompt ?? '-',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.displayLarge,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: AnimatedBuilder(
-                  animation: _sparkleController,
-                  builder: (context, _) => SparkleBurst(progress: _sparkleController.value),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.md),
-
-        // 직전 채점 결과.
-        AnimatedSize(
-          duration: AppDuration.base,
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: _buildFeedback(),
-        ),
-
-        // 연습장.
-        PaperCard(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  SectionLabel(text: '연습장', color: accent),
-                  const Spacer(),
-                  _ToolButton(
-                    icon: Icons.undo_rounded,
-                    label: '되돌리기',
-                    onTap: hasInk ? () => setState(() => _undoRevision++) : null,
-                  ),
-                  const SizedBox(width: AppSpacing.xxs),
-                  _ToolButton(
-                    icon: Icons.cleaning_services_rounded,
-                    label: '지우기',
-                    onTap: hasInk ? _controller.clearInk : null,
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              SizedBox(
-                height: 248,
-                child: InkCanvas(
-                  clearRevision: _controller.clearRevision,
-                  undoRevision: _undoRevision,
-                  onInkChanged: _handleInkChanged,
-                  accent: accent,
-                ),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Row(
-                children: <Widget>[
-                  Expanded(child: AnswerPreview(value: answerPreview, accent: accent)),
-                  const SizedBox(width: AppSpacing.xs),
-                  SizedBox(
-                    width: 118,
-                    child: TextField(
-                      controller: _fallbackController,
-                      keyboardType: TextInputType.number,
-                      textAlign: TextAlign.center,
-                      decoration: const InputDecoration(
-                        hintText: '직접 입력',
-                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 17),
-                      ),
-                      onChanged: _handleManualChanged,
-                      onSubmitted: (_) => _submitCurrentProblem(),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.md),
-
-        Row(
-          children: <Widget>[
-            OutlinedButton(
-              onPressed: _passCurrentProblem,
-              // 테마의 버튼은 가로를 꽉 채우게 잡혀 있어서, 한 줄에 둘을 놓으려면
-              // 이 버튼만 내용 폭으로 줄입니다.
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 52),
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 16),
-              ),
-              child: const Text('넘기기 -${PracticeRules.passPenaltyMs ~/ 1000}초'),
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            Expanded(
-              child: FilledButton(
-                onPressed: _submitCurrentProblem,
-                style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
-                child: const Text('정답 확인'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.lg),
-
-        // 가벼운 현황 요약. 세부 지표는 결과 화면에서 몰아서 보여 줍니다.
-        // 스크롤 안에서는 세로가 무한이라 stretch를 쓰려면 IntrinsicHeight가 필요합니다.
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Expanded(child: StatTile(label: '맞힌 문제', value: '${score.correctCount}')),
-              const SizedBox(width: AppSpacing.xs),
-              Expanded(
-                child: StatTile(
-                  label: '정확도',
-                  value: '${(score.accuracyRate * 100).toStringAsFixed(0)}%',
-                ),
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              Expanded(
-                child: StatTile(
-                  label: '회복한 시간',
-                  value: '+${(_controller.totalBonusMs / 1000).toStringAsFixed(1)}초',
-                  accent: AppPalette.mint,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+      plaque: ScorePlaque(
+        value: formatThousands(score),
+        caption: best > 0 ? '최고 ${formatThousands(best)}' : '첫 기록',
+        ratio: best > 0 ? score / best : (score > 0 ? 1 : 0),
+      ),
+      onClose: _quitToReady,
+      prompt: _controller.currentProblem?.prompt ?? '-',
+      answer: _controller.recognizedText.isNotEmpty
+          ? _controller.recognizedText
+          : _controller.manualFallback,
+      matched: _controller.inputMatchesAnswer,
+      feedback: _buildFeedback(),
+      combo: _controller.currentCombo,
+      fireMultiplier: _controller.nextBonusMultiplier,
+      notice: _inkNotice,
+      clearRevision: _controller.clearRevision,
+      undoRevision: _undoRevision,
+      hasInk: _controller.currentInkMetrics.strokeCount > 0,
+      onInkChanged: _handleInkChanged,
+      onUndo: () => setState(() => _undoRevision++),
+      onClear: _controller.clearInk,
+      typing: _typing,
+      onToggleTyping: _toggleTyping,
+      textController: _fallbackController,
+      onTextChanged: _handleManualChanged,
+      passCaption: '-${PracticeRules.passPenaltyMs ~/ 1000}초',
+      onPass: _passCurrentProblem,
+      submitLabel: '정답 확인',
+      onSubmit: _submitCurrentProblem,
     );
   }
 
-  Widget _buildFeedback() {
+  PlayFeedback? _buildFeedback() {
     final correct = _controller.lastAttemptCorrect;
-    if (correct == null) {
-      return const SizedBox(width: double.infinity);
+    if (correct == null) return null;
+    if (correct) {
+      return PlayFeedback.correct(
+        id: _controller.attemptCount,
+        gain: '+${(_controller.lastBonusAwardedMs / 1000).toStringAsFixed(1)}초',
+      );
     }
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.md),
-      child: FeedbackStamp(
-        key: ValueKey<int>(_controller.attemptCount),
-        tone: correct ? FeedbackTone.success : FeedbackTone.retry,
-        title: correct
-            ? (_controller.lastBonusMultiplier > 1 ? '불꽃 정답!' : '잘했어요!')
-            : (_controller.lastWasPass ? '넘겼어요' : '아쉬워요'),
-        body: correct
-            ? '+${(_controller.lastBonusAwardedMs / 1000).toStringAsFixed(1)}초를 돌려받았어요'
-            : '정답은 ${_expectedText()}',
-        trailing: correct
-            ? '${_controller.currentCombo}연속'
-            : (_controller.lastWasPass
-                ? '-${PracticeRules.passPenaltyMs ~/ 1000}초'
-                : (_controller.lastSubmittedAnswer.isEmpty ? '-' : _controller.lastSubmittedAnswer)),
-        stampText: !correct && _controller.lastWasPass ? '패스' : null,
-      ),
+    return PlayFeedback.missed(
+      id: _controller.attemptCount,
+      expected: _controller.lastExpectedAnswer,
+      passed: _controller.lastWasPass,
     );
-  }
-
-  String _expectedText() {
-    final expected = _controller.lastExpectedAnswer;
-    return expected == null ? '-' : wasAnswer(expected);
   }
 
   // --------------------------------------------------------------- 결과 화면
 
   Widget _buildSummaryView(BuildContext context) {
-    final theme = Theme.of(context);
     final score = _controller.scoreBreakdown;
     final grade = _controller.performanceGrade;
-    final accent = _accent;
-    final mood = score.accuracyRate >= 0.8 ? MascotMood.cheer : MascotMood.sleepy;
+    final missed = _controller.missedProblems;
+    final previous = _previousBest;
+    final perMinute = score.correctPerMinute.toStringAsFixed(1);
 
-    return ListView(
+    return Padding(
       key: const ValueKey<String>('summary'),
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.gutter,
-        AppSpacing.lg,
-        AppSpacing.gutter,
-        AppSpacing.xxl,
-      ),
-      children: <Widget>[
-        _TopBar(online: widget.environment.firebaseReady),
-        const SizedBox(height: AppSpacing.xl),
-        PaperCard(
-          accent: accent,
-          tapeLabel: '한 판 끝',
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.xl,
-            AppSpacing.lg,
-            AppSpacing.lg,
-          ),
-          child: Column(
-            children: <Widget>[
-              BuddyMascot(size: 84, mood: mood),
-              const SizedBox(height: AppSpacing.md),
-              Text('오늘의 등급', style: theme.textTheme.labelLarge),
-              const SizedBox(height: AppSpacing.xxs),
-              Text(grade.label, style: theme.textTheme.headlineMedium?.copyWith(fontSize: 38)),
-              const SizedBox(height: AppSpacing.xxs),
-              SizedBox(width: 120, child: PencilRule(color: accent.withValues(alpha: 0.55))),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                grade.caption,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyLarge?.copyWith(color: AppPalette.graphite),
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              if (_lastRoundNewBest) ...<Widget>[
-                NewBestStamp(previousScore: _previousBest.isEmpty ? null : _previousBest.brainScore),
-                const SizedBox(height: AppSpacing.sm),
-              ],
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                  border: Border.all(color: accent.withValues(alpha: 0.4)),
-                ),
-                child: Column(
-                  children: <Widget>[
-                    Text('브레인 점수', style: theme.textTheme.labelLarge),
-                    const SizedBox(height: 2),
-                    Text(
-                      _formatScore(score.brainScore),
-                      style: theme.textTheme.headlineMedium?.copyWith(fontSize: 34),
-                    ),
-                    if (!_lastRoundNewBest && !_previousBest.isEmpty) ...<Widget>[
-                      const SizedBox(height: 2),
-                      Text(
-                        '최고 기록 ${_formatScore(_previousBest.brainScore)}',
-                        style: theme.textTheme.labelSmall,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 17),
+      child: StagePanel(
+        mood: StageMood.rays,
+        child: Column(
+          children: <Widget>[
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: <Widget>[
+                          StageRibbon(
+                            text: _lastRoundNewBest ? (previous.isEmpty ? '첫 기록!' : '최고 기록!') : grade.label,
+                            celebrate: _lastRoundNewBest,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          BuddyMascot(
+                            size: (constraints.maxHeight * 0.26).clamp(96.0, 190.0),
+                            mood: grade.stars > 0 ? MascotMood.happy : MascotMood.sleepy,
+                            shadow: false,
+                          ),
+                          _Stars(count: grade.stars),
+                          _ScoreText(score: score.brainScore),
+                          Text(
+                            grade.caption,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xE6FFFFFF),
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          Row(
+                            children: <Widget>[
+                              Text('${score.correctCount}', style: displayStyle(24)),
+                              Text(' / ${score.attemptCount} 맞힘', style: displayStyle(15)),
+                              const SizedBox(width: AppSpacing.sm),
+                              Expanded(
+                                child: GaugeBar(ratio: score.accuracyRate, color: const Color(0xFF4FD58A)),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          Wrap(
+                            spacing: AppSpacing.xs,
+                            runSpacing: AppSpacing.xs,
+                            alignment: WrapAlignment.center,
+                            children: <Widget>[
+                              _FactPill(text: '최고 ${score.comboMax}연속'),
+                              _FactPill(text: '1분에 $perMinute개'),
+                              if (!previous.isEmpty)
+                                _FactPill(
+                                  text: '${_lastRoundNewBest ? '지난 최고' : '최고 기록'} '
+                                      '${formatThousands(previous.brainScore)}',
+                                ),
+                            ],
+                          ),
+                          if (missed.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: AppSpacing.md),
+                            _MissedNotes(items: missed),
+                          ],
+                        ],
                       ),
-                    ],
-                  ],
+                    ),
+                  ),
                 ),
               ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xl),
-
-        const SectionHeading(label: 'RECORD', title: '이번 판 기록'),
-        const SizedBox(height: AppSpacing.sm),
-        _StatGrid(
-          tiles: <StatTile>[
-            StatTile(label: '맞힌 문제', value: '${score.correctCount}'),
-            StatTile(label: '푼 문제', value: '${score.attemptCount}'),
-            StatTile(label: '정확도', value: '${(score.accuracyRate * 100).toStringAsFixed(0)}%'),
-            StatTile(label: '분당 정답', value: score.correctPerMinute.toStringAsFixed(1)),
-            StatTile(label: '최고 연속', value: '${score.comboMax}', accent: AppPalette.gold),
-            StatTile(
-              label: '회복한 시간',
-              value: '+${(_controller.totalBonusMs / 1000).toStringAsFixed(1)}초',
-              accent: AppPalette.mint,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  Expanded(
+                    child: BigButton(label: '한 판 더!', icon: Icons.replay_rounded, onTap: _restart),
+                  ),
+                  const SizedBox(width: 12),
+                  KeyButton(
+                    icon: Icons.grid_view_rounded,
+                    tooltip: '난이도 다시 고르기',
+                    width: 58,
+                    height: 58,
+                    onTap: _quitToReady,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        if (_controller.missedProblems.isNotEmpty) ...<Widget>[
-          const SizedBox(height: AppSpacing.lg),
-          const SectionHeading(label: 'REVIEW', title: '다시 볼 문제', accent: AppPalette.blush),
-          const SizedBox(height: AppSpacing.sm),
-          MissedProblemList(
-            items: _controller.missedProblems,
-            maxItems: PracticeRules.maxReviewItems,
-          ),
-        ],
-        const SizedBox(height: AppSpacing.xl),
-
-        FilledButton(
-          onPressed: _restart,
-          style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
-          child: const Text('한 판 더 하기'),
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        OutlinedButton(
-          onPressed: _quitToReady,
-          child: const Text('난이도 다시 고르기'),
-        ),
-      ],
+      ),
     );
-  }
-
-  String _formatScore(int value) {
-    final digits = value.toString();
-    final buffer = StringBuffer();
-    for (var i = 0; i < digits.length; i++) {
-      if (i > 0 && (digits.length - i) % 3 == 0) buffer.write(',');
-      buffer.write(digits[i]);
-    }
-    return buffer.toString();
   }
 }
 
 // ----------------------------------------------------------------- 보조 위젯
 
-class _TopBar extends StatelessWidget {
-  const _TopBar({required this.online, this.trailing});
+class _Stars extends StatelessWidget {
+  const _Stars({required this.count});
 
-  final bool online;
-  final Widget? trailing;
+  final int count;
 
   @override
   Widget build(BuildContext context) {
-    final chip = trailing;
-    return Row(
-      children: <Widget>[
-        Container(
-          width: 30,
-          height: 30,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: AppPalette.purple,
-            borderRadius: BorderRadius.circular(9),
+    return Semantics(
+      label: '별 3개 중 $count개',
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          for (var i = 0; i < 3; i++)
+            Padding(
+              padding: EdgeInsets.only(left: 4, right: 4, bottom: i == 1 ? 10 : 0),
+              child: Icon(
+                i < count ? Icons.star_rounded : Icons.star_outline_rounded,
+                size: i == 1 ? 54 : 44,
+                color: i < count ? const Color(0xFFFFC93C) : const Color(0x80FFFFFF),
+                shadows: i < count
+                    ? const <Shadow>[Shadow(color: Color(0xFFB86A00), offset: Offset(0, 3))]
+                    : null,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 0에서부터 차오르는 큰 점수.
+class _ScoreText extends StatelessWidget {
+  const _ScoreText({required this.score});
+
+  final int score;
+
+  @override
+  Widget build(BuildContext context) {
+    const shadow = <Shadow>[Shadow(color: Color(0xFF2A1A6A), offset: Offset(0, 4))];
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: score.toDouble()),
+      duration: const Duration(milliseconds: 700),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, _) => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text.rich(
+          TextSpan(
+            text: formatThousands(value.round()),
+            children: <InlineSpan>[TextSpan(text: '점', style: displayStyle(26, shadows: shadow))],
           ),
-          // 유니코드 연필 문자는 기기 글꼴에 따라 빠질 수 있어 아이콘을 씁니다.
-          child: const Icon(Icons.create_rounded, color: Colors.white, size: 16),
+          style: displayStyle(64, shadows: shadow),
         ),
-        const SizedBox(width: AppSpacing.xs),
-        Text(
-          'BRAIN MATH',
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(color: AppPalette.graphite),
-        ),
-        const Spacer(),
-        if (chip != null) ...<Widget>[chip, const SizedBox(width: AppSpacing.xxs)],
-        PaperChip(
-          label: online ? '온라인' : '오프라인',
-          color: online ? AppPalette.mint : AppPalette.faint,
-          filled: online,
+      ),
+    );
+  }
+}
+
+class _FactPill extends StatelessWidget {
+  const _FactPill({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0x33000000),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+      ),
+      child: Text(text, style: displayStyle(14)),
+    );
+  }
+}
+
+/// 틀리거나 넘긴 문제를 노란 쪽지로 늘어놓습니다. 옆으로 밀어 봅니다.
+class _MissedNotes extends StatelessWidget {
+  const _MissedNotes({required this.items});
+
+  final List<MissedProblem> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = items.take(PracticeRules.maxReviewItems).toList();
+    final hidden = items.length - shown.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text('다시 볼 문제${hidden > 0 ? ' (외 $hidden개)' : ''}', style: displayStyle(15)),
+        const SizedBox(height: AppSpacing.xs),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: <Widget>[
+              for (final item in shown)
+                Container(
+                  margin: const EdgeInsets.only(right: 10, bottom: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF0A6),
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: const <BoxShadow>[BoxShadow(color: Color(0xFFD9B23C), offset: Offset(0, 4))],
+                  ),
+                  child: Column(
+                    children: <Widget>[
+                      Text(
+                        '${item.prompt} = ${item.expected}',
+                        style: displayStyle(19, color: StageColors.goldText),
+                      ),
+                      Text(
+                        item.passed ? '넘김' : '내 답 ${item.submitted}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF8A5A12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
       ],
     );
   }
 }
 
-class _ToolButton extends StatelessWidget {
-  const _ToolButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
+/// "규칙"을 누르면 올라오는 메모.
+class _RulesSheet extends StatelessWidget {
+  const _RulesSheet();
 
   @override
   Widget build(BuildContext context) {
-    final color = onTap != null ? AppPalette.graphite : AppPalette.faint;
-
-    return Semantics(
-      button: true,
-      label: label,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(icon, size: 16, color: color),
-                const SizedBox(width: 4),
-                Text(
-                  label,
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: color),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text('규칙', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: AppSpacing.xs),
+        const NoteLine(text: '정답을 맞힐 때마다 시간이 돌아와요. 0이 되면 끝!'),
+        const NoteLine(text: '맞게 쓰면 버튼을 누르지 않아도 바로 넘어가요.'),
+        const NoteLine(text: '5연속부터 불꽃! 돌아오는 시간이 늘어나요.'),
+        const NoteLine(text: '막히면 넘기기. 대신 2초가 줄어요.'),
+      ],
     );
   }
 }
 
-class _StatGrid extends StatelessWidget {
-  const _StatGrid({required this.tiles});
-
-  final List<StatTile> tiles;
-
-  @override
-  Widget build(BuildContext context) {
-    final rows = <Widget>[];
-    for (var start = 0; start < tiles.length; start += 3) {
-      final cells = <Widget>[];
-      for (var column = 0; column < 3; column++) {
-        if (column > 0) cells.add(const SizedBox(width: AppSpacing.xs));
-        final index = start + column;
-        cells.add(
-          Expanded(
-            child: index < tiles.length ? tiles[index] : const SizedBox.shrink(),
-          ),
-        );
-      }
-      rows.add(
-        Padding(
-          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-          child: IntrinsicHeight(
-            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: cells),
-          ),
-        ),
-      );
-    }
-    return Column(children: rows);
-  }
-}
-
-/// 판이 시작되기 전 3-2-1 카운트다운.
-class _CountdownOverlay extends StatelessWidget {
-  const _CountdownOverlay({required this.value, required this.accent});
-
-  final int value;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Positioned.fill(
-      child: ColoredBox(
-        color: AppPalette.paper.withValues(alpha: 0.97),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const BuddyMascot(size: 96, mood: MascotMood.cheer),
-              const SizedBox(height: AppSpacing.lg),
-              TweenAnimationBuilder<double>(
-                key: ValueKey<int>(value),
-                tween: Tween<double>(begin: 0.6, end: 1),
-                duration: AppDuration.base,
-                curve: Curves.easeOutBack,
-                builder: (context, scale, child) => Transform.scale(scale: scale, child: child),
-                child: NumberBubble(label: '$value', size: 124, color: accent),
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              Text('연필 준비!', style: theme.textTheme.titleLarge),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 시작 화면 아래쪽에 붙는 랭크전 입구.
-class _RankedEntryCard extends StatelessWidget {
-  const _RankedEntryCard({
-    required this.level,
+/// "랭크전"을 누르면 올라오는 입구. 참여 조건이 안 되면 이유만 적어 둡니다.
+class _RankedSheet extends StatefulWidget {
+  const _RankedSheet({
+    required this.initialLevel,
     required this.available,
     required this.blockedReason,
-    required this.onLevelChanged,
+    required this.belongsTo,
     required this.onStart,
+    required this.onOpenTimeAttack,
   });
 
-  final int level;
+  final int initialLevel;
   final bool available;
   final String blockedReason;
-  final ValueChanged<int> onLevelChanged;
-  final VoidCallback onStart;
+
+  /// 점수가 쌓일 학교·지역. 프로필이 없으면 null.
+  final String? belongsTo;
+  final ValueChanged<int> onStart;
+  final VoidCallback onOpenTimeAttack;
+
+  @override
+  State<_RankedSheet> createState() => _RankedSheetState();
+}
+
+class _RankedSheetState extends State<_RankedSheet> {
+  late int _level = widget.initialLevel;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final belongsTo = widget.belongsTo;
 
-    return PaperCard(
-      accent: AppPalette.gold,
-      padding: const EdgeInsets.all(AppSpacing.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            '정해진 문제 수를 끝까지 풀고, 채점은 서버가 해요.\n점수는 학교와 지역 랭킹에 함께 쌓여요.',
-            style: theme.textTheme.bodyMedium,
-          ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('랭크전', style: theme.textTheme.titleLarge),
+        const SizedBox(height: AppSpacing.xxs),
+        if (!widget.available)
+          Text(widget.blockedReason, style: theme.textTheme.bodyMedium)
+        else ...<Widget>[
+          if (belongsTo != null) Text(belongsTo, style: theme.textTheme.bodyMedium),
+          Text('답을 내면 되돌아갈 수 없어요.', style: theme.textTheme.bodyMedium),
           const SizedBox(height: AppSpacing.md),
-          Text('난이도 $level', style: theme.textTheme.titleMedium),
+          Text('난이도 $_level', style: theme.textTheme.titleMedium),
           const SizedBox(height: AppSpacing.xs),
           // 글꼴 폭에 따라 줄바꿈이 들쭉날쭉해지지 않도록 5개씩 두 줄로 고정합니다.
           for (var row = 0; row < 2; row++) ...<Widget>[
@@ -1094,44 +807,30 @@ class _RankedEntryCard extends StatelessWidget {
                   Expanded(
                     child: _LevelDot(
                       value: (row * 5) + column + 1,
-                      selected: (row * 5) + column + 1 == level,
-                      onTap: available
-                          ? () => onLevelChanged((row * 5) + column + 1)
-                          : null,
+                      selected: (row * 5) + column + 1 == _level,
+                      onTap: () => setState(() => _level = (row * 5) + column + 1),
                     ),
                   ),
                 ],
               ],
             ),
           ],
-          const SizedBox(height: AppSpacing.md),
-          if (available)
-            FilledButton(
-              onPressed: onStart,
-              style: FilledButton.styleFrom(
-                backgroundColor: AppPalette.gold,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('랭크전 들어가기'),
-            )
-          else
-            Container(
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              decoration: BoxDecoration(
-                color: AppPalette.cardSunk,
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-                border: Border.all(color: AppPalette.lineSoft),
-              ),
-              child: Row(
-                children: <Widget>[
-                  const Icon(Icons.lock_outline_rounded, size: 16, color: AppPalette.faint),
-                  const SizedBox(width: AppSpacing.xs),
-                  Expanded(child: Text(blockedReason, style: theme.textTheme.bodyMedium)),
-                ],
-              ),
+          const SizedBox(height: AppSpacing.lg),
+          FilledButton(
+            onPressed: () => widget.onStart(_level),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppPalette.gold,
+              foregroundColor: Colors.white,
             ),
+            child: const Text('랭크전 들어가기'),
+          ),
+          TextButton(
+            onPressed: widget.onOpenTimeAttack,
+            style: TextButton.styleFrom(foregroundColor: AppPalette.muted),
+            child: const Text('시간제 랭크전'),
+          ),
         ],
-      ),
+      ],
     );
   }
 }
@@ -1145,11 +844,10 @@ class _LevelDot extends StatelessWidget {
 
   final int value;
   final bool selected;
-  final VoidCallback? onTap;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final enabled = onTap != null;
     return Semantics(
       button: true,
       selected: selected,
@@ -1172,9 +870,7 @@ class _LevelDot extends StatelessWidget {
             '$value',
             style: TextStyle(
               fontWeight: FontWeight.w800,
-              color: selected
-                  ? Colors.white
-                  : (enabled ? AppPalette.graphite : AppPalette.faint),
+              color: selected ? Colors.white : AppPalette.graphite,
             ),
           ),
         ),
