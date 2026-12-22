@@ -7,6 +7,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/paper_backdrop.dart';
 import '../../../core/widgets/paper_card.dart';
 import '../../ink/application/digital_ink_service.dart';
+import '../../ink/application/ink_reader.dart';
 import '../../ink/domain/ink_models.dart';
 import '../../../core/widgets/pencil_doodles.dart';
 import '../../game/presentation/widgets/game_pieces.dart';
@@ -48,16 +49,10 @@ class TimeAttackPage extends StatefulWidget {
 
 class _TimeAttackPageState extends State<TimeAttackPage> {
   late final TimeAttackSessionController _controller;
-  final _manualInput = TextEditingController();
+  late final InkReader _ink;
   GameMode _selectedMode = GameMode.simpleCalculation;
-  DigitalInkService? _digitalInkService;
   TimeAttackLeaderboardRepository? _leaderboardRepository;
-  Timer? _recognitionDebounce;
-  int _recognitionToken = 0;
-  int _lastClearRevision = 0;
-  String? _inkMessage;
   int _undoRevision = 0;
-  bool _typing = false;
 
   /// 결과 화면에서 "난이도 고르기"를 누르면 시작 무대로 돌아갑니다.
   bool _picking = true;
@@ -70,26 +65,31 @@ class _TimeAttackPageState extends State<TimeAttackPage> {
           rankedGateway: widget.online ? TimeAttackSessionRepository() : null,
         );
     _selectedMode = _controller.gameMode;
-    _lastClearRevision = _controller.clearRevision;
-    _digitalInkService = widget.digitalInkService;
-    _controller.addListener(_onControllerChanged);
+    _controller.addListener(_onChanged);
+    _ink = InkReader(
+      service: widget.digitalInkService,
+      revision: () => _controller.clearRevision,
+      onRead: (text) {
+        if (_controller.isRunning) _controller.updateRecognitionPreview(text);
+      },
+    );
+    unawaited(_ink.prepare());
+    _ink.addListener(_onChanged);
   }
 
-  void _onControllerChanged() {
-    if (_lastClearRevision != _controller.clearRevision) {
-      _lastClearRevision = _controller.clearRevision;
-      _recognitionToken++;
-      _recognitionDebounce?.cancel();
-      _manualInput.clear();
-    }
+  void _onChanged() {
     if (mounted) setState(() {});
   }
 
-  void _start() {
-    _inkMessage = null;
+  /// 답을 손글씨로만 내므로, 인식기가 준비된 뒤에 시계를 돌립니다.
+  Future<void> _start() async {
+    if (!_ink.isReady) {
+      final ready = await _ink.awaitReady();
+      if (!mounted || !ready) return;
+    }
     _picking = false;
     if (widget.online && _controller.canPlayRanked) {
-      unawaited(_controller.startRankedRound(mode: _selectedMode));
+      await _controller.startRankedRound(mode: _selectedMode);
     } else {
       _controller.startRound(mode: _selectedMode);
     }
@@ -97,68 +97,20 @@ class _TimeAttackPageState extends State<TimeAttackPage> {
 
   void _handleInkChanged(List<InkStrokeData> strokes, Size canvasSize) {
     _controller.updateInkMetrics(TimeAttackInkMetrics.fromStrokes(strokes));
-    _recognitionDebounce?.cancel();
-    final token = ++_recognitionToken;
-    final revision = _controller.clearRevision;
-    if (strokes.isEmpty) {
-      _controller.updateRecognitionPreview('');
-      return;
-    }
-    _recognitionDebounce = Timer(const Duration(milliseconds: 120), () async {
-      try {
-        final service = _digitalInkService ??= DigitalInkService();
-        await service.ensureModelDownloaded();
-        final preview = await service.recognize(
-          strokes,
-          writingAreaWidth: canvasSize.width,
-          writingAreaHeight: canvasSize.height,
-        );
-        if (!mounted ||
-            token != _recognitionToken ||
-            revision != _controller.clearRevision ||
-            !_controller.isRunning) {
-          return;
-        }
-        _controller.updateRecognitionPreview(preview?.text ?? '');
-        setState(() => _inkMessage = null);
-      } catch (_) {
-        if (!mounted || token != _recognitionToken) return;
-        if (!_typing) _toggleTyping();
-        setState(() => _inkMessage = '손글씨 인식을 준비하지 못했어요');
-      }
-    });
-  }
-
-  void _toggleTyping() {
-    setState(() {
-      _typing = !_typing;
-      _inkMessage = null;
-    });
-    _recognitionToken++;
-    _recognitionDebounce?.cancel();
-    _manualInput.clear();
-    _controller
-      ..updateManualFallback('')
-      ..clearInk();
+    _ink.write(strokes, canvasSize);
   }
 
   void _submit() {
     if (_controller.submitCurrentProblem()) {
-      setState(() => _inkMessage = null);
       unawaited(HapticFeedback.selectionClick());
     }
   }
 
   @override
   void dispose() {
-    _recognitionToken++;
-    _recognitionDebounce?.cancel();
-    _controller.removeListener(_onControllerChanged);
+    _controller.removeListener(_onChanged);
+    _ink.dispose();
     if (widget.controller == null) _controller.dispose();
-    _manualInput.dispose();
-    if (widget.digitalInkService == null) {
-      unawaited(_digitalInkService?.dispose());
-    }
     super.dispose();
   }
 
@@ -218,7 +170,7 @@ class _TimeAttackPageState extends State<TimeAttackPage> {
                           _controller.rankedSession != null,
                       onRetrySubmission: () =>
                           unawaited(_controller.retryRankedSubmission()),
-                      onRestart: _start,
+                      onRestart: () => unawaited(_start()),
                     ),
                     if (_controller.isGameOver && !_controller.isRanked)
                       _PracticeResult(
@@ -230,7 +182,7 @@ class _TimeAttackPageState extends State<TimeAttackPage> {
                     if (!busy) ...[
                       const SizedBox(height: AppSpacing.lg),
                       if (_controller.isGameOver && _controller.rankedStatus != RankedRoundStatus.failed)
-                        BigButton(label: '한 판 더!', icon: Icons.replay_rounded, onTap: _start),
+                        BigButton(label: '한 판 더!', icon: Icons.replay_rounded, onTap: () => unawaited(_start())),
                       const SizedBox(height: AppSpacing.xs),
                       KeyButton(
                         label: '난이도 고르기',
@@ -299,7 +251,9 @@ class _TimeAttackPageState extends State<TimeAttackPage> {
               },
               goal: widget.online ? '학교·지역 랭킹 도전' : '연습 한 판',
               startKey: const Key('time-attack-start'),
-              onStart: _start,
+              waiting: _ink.isWaiting,
+              penFailed: _ink.hasFailed,
+              onStart: () => unawaited(_start()),
             ),
           ),
         ],
@@ -324,11 +278,9 @@ class _TimeAttackPageState extends State<TimeAttackPage> {
       ),
       onClose: () => Navigator.of(context).maybePop(),
       prompt: _controller.currentProblem?.prompt ?? '',
-      answer: _controller.recognizedText.isNotEmpty
-          ? _controller.recognizedText
-          : _controller.manualFallback,
+      answer: _controller.recognizedText,
       feedback: _buildFeedback(),
-      notice: _inkMessage,
+      notice: _ink.notice,
       combo: _controller.currentCombo,
       clearRevision: _controller.clearRevision,
       undoRevision: _undoRevision,
@@ -336,16 +288,6 @@ class _TimeAttackPageState extends State<TimeAttackPage> {
       onInkChanged: _handleInkChanged,
       onUndo: () => setState(() => _undoRevision++),
       onClear: _controller.clearInk,
-      typing: _typing,
-      onToggleTyping: _toggleTyping,
-      textController: _manualInput,
-      keyboardType: const TextInputType.numberWithOptions(signed: true),
-      onTextChanged: (value) {
-        _recognitionToken++;
-        _controller.updateRecognitionPreview('');
-        _controller.updateManualFallback(value);
-      },
-      fieldKey: const Key('time-attack-answer'),
       submitKey: const Key('time-attack-submit'),
       submitLabel: '정답 확인',
       onSubmit: _submit,

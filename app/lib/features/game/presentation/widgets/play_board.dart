@@ -49,10 +49,6 @@ class PlayBoard extends StatefulWidget {
     required this.onInkChanged,
     required this.onUndo,
     required this.onClear,
-    required this.typing,
-    required this.onToggleTyping,
-    required this.textController,
-    required this.onTextChanged,
     required this.submitLabel,
     required this.onSubmit,
     this.matched = false,
@@ -61,8 +57,6 @@ class PlayBoard extends StatefulWidget {
     this.notice,
     this.passCaption,
     this.onPass,
-    this.keyboardType = TextInputType.number,
-    this.fieldKey,
     this.submitKey,
     super.key,
   });
@@ -73,7 +67,7 @@ class PlayBoard extends StatefulWidget {
 
   final String prompt;
 
-  /// 손글씨에서 읽었거나 직접 입력한 답. 없으면 빈 문자열.
+  /// 손글씨에서 읽은 답. 없으면 빈 문자열.
   final String answer;
 
   /// 지금 쓴 답이 정답인지. 답 칸이 초록으로 바뀝니다.
@@ -84,7 +78,7 @@ class PlayBoard extends StatefulWidget {
   /// 불꽃 규칙이 있는 모드에서만 넘깁니다. 넘기면 왼쪽에 불꽃 레일이 섭니다.
   final double? fireMultiplier;
 
-  /// 무대 아래쪽에 한 줄로 띄우는 안내(인식 실패, 마감 임박).
+  /// 무대 아래쪽에 한 줄로 띄우는 안내(글씨를 못 읽었을 때).
   final String? notice;
 
   final int clearRevision;
@@ -94,18 +88,10 @@ class PlayBoard extends StatefulWidget {
   final VoidCallback onUndo;
   final VoidCallback onClear;
 
-  /// 켜면 손글씨 대신 키보드 입력 칸을 보여 줍니다.
-  final bool typing;
-  final VoidCallback onToggleTyping;
-  final TextEditingController textController;
-  final ValueChanged<String> onTextChanged;
-  final TextInputType keyboardType;
-
   final String submitLabel;
   final VoidCallback onSubmit;
   final String? passCaption;
   final VoidCallback? onPass;
-  final Key? fieldKey;
   final Key? submitKey;
 
   @override
@@ -130,9 +116,8 @@ class _PlayBoardState extends State<PlayBoard> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        // 키보드가 올라오거나 가로로 눕혀서 높이가 모자랄 때만 스크롤됩니다.
-        // 틀을 바꿔 끼우면 입력 칸이 포커스를 잃으므로 구조는 늘 같게 둡니다.
-        final height = math.max(constraints.maxHeight, widget.typing ? 340.0 : 420.0);
+        // 가로로 눕혀서 높이가 모자랄 때만 스크롤됩니다.
+        final height = math.max(constraints.maxHeight, 420.0);
         return SingleChildScrollView(
           child: SizedBox(
             height: height,
@@ -166,15 +151,7 @@ class _PlayBoardState extends State<PlayBoard> {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: <Widget>[
-                      KeyButton(
-                        icon: widget.typing ? Icons.draw_rounded : Icons.keyboard_rounded,
-                        tooltip: widget.typing ? '손글씨로 쓰기' : '키보드로 입력',
-                        width: 52,
-                        height: 52,
-                        onTap: widget.onToggleTyping,
-                      ),
                       if (widget.onPass != null) ...<Widget>[
-                        const SizedBox(width: 10),
                         KeyButton(
                           icon: Icons.skip_next_rounded,
                           label: widget.passCaption,
@@ -183,8 +160,8 @@ class _PlayBoardState extends State<PlayBoard> {
                           height: 52,
                           onTap: widget.onPass!,
                         ),
+                        const SizedBox(width: 12),
                       ],
-                      const SizedBox(width: 12),
                       Expanded(
                         child: BigButton(
                           tapKey: widget.submitKey,
@@ -216,58 +193,35 @@ class _PlayBoardState extends State<PlayBoard> {
         return Stack(
           children: <Widget>[
             // 로켓 친구. 쓰기 시작하면 글씨가 잘 보이게 뒤로 물러납니다.
-            if (!widget.typing || open > 260)
-              Positioned(
-                top: inkTop + open * (widget.typing ? 0.42 : 0.16),
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: AnimatedOpacity(
-                    duration: AppDuration.quick,
-                    opacity: widget.hasInk ? 0.12 : 1,
-                    child: Center(
-                      child: BuddyMascot(
-                        size: math.min(open * 0.44, 190),
-                        mood: MascotMood.cheer,
-                        shadow: false,
-                      ),
+            Positioned(
+              top: inkTop + open * 0.16,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  duration: AppDuration.quick,
+                  opacity: widget.hasInk ? 0.12 : 1,
+                  child: Center(
+                    child: BuddyMascot(
+                      size: math.min(open * 0.44, 190),
+                      mood: MascotMood.cheer,
+                      shadow: false,
                     ),
                   ),
                 ),
               ),
-            if (widget.typing)
-              Positioned(
-                top: inkTop + 22,
-                left: 56,
-                right: 56,
-                child: TextField(
-                  key: widget.fieldKey,
-                  controller: widget.textController,
-                  autofocus: true,
-                  keyboardType: widget.keyboardType,
-                  textAlign: TextAlign.center,
-                  style: displayStyle(26, color: AppPalette.ink),
-                  decoration: InputDecoration(
-                    hintText: '답 입력',
-                    hintStyle: displayStyle(22, color: AppPalette.faint),
-                  ),
-                  onChanged: widget.onTextChanged,
-                  // 답을 내도 키보드가 내려가지 않게, 기본 완료 동작을 막습니다.
-                  onEditingComplete: widget.onSubmit,
-                ),
-              )
-            else
-              Positioned.fill(
-                top: inkTop,
-                child: InkCanvas(
-                  clearRevision: widget.clearRevision,
-                  undoRevision: widget.undoRevision,
-                  onInkChanged: widget.onInkChanged,
-                  // 첫 문제에서만 어디에 쓰는지 알려 줍니다.
-                  hint: feedback == null ? '여기에 답을 써요' : '',
-                ),
+            ),
+            Positioned.fill(
+              top: inkTop,
+              child: InkCanvas(
+                clearRevision: widget.clearRevision,
+                undoRevision: widget.undoRevision,
+                onInkChanged: widget.onInkChanged,
+                // 첫 문제에서만 어디에 쓰는지 알려 줍니다.
+                hint: feedback == null ? '여기에 답을 써요' : '',
               ),
-            if (multiplier != null && (!widget.typing || open > 260))
+            ),
+            if (multiplier != null)
               Positioned(
                 left: 6,
                 bottom: 10,
@@ -302,7 +256,7 @@ class _PlayBoardState extends State<PlayBoard> {
                   ),
                 ),
               ),
-            if (widget.hasInk && !widget.typing)
+            if (widget.hasInk)
               Positioned(
                 right: 10,
                 bottom: 10,
@@ -316,14 +270,19 @@ class _PlayBoardState extends State<PlayBoard> {
               ),
             if (notice != null)
               Positioned(
+                // 되돌리기·지우기 버튼 왼쪽. 쓴 글씨를 가리지 않게 바닥에 붙입니다.
                 left: 56,
-                right: 16,
-                bottom: 14,
+                right: 114,
+                bottom: 10,
+                height: 44,
                 child: IgnorePointer(
-                  child: Text(
-                    notice,
-                    textAlign: TextAlign.center,
-                    style: displayStyle(15, color: const Color(0xFFFFE9A8)),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      notice,
+                      textAlign: TextAlign.center,
+                      style: displayStyle(16, color: const Color(0xFFFFE9A8)),
+                    ),
                   ),
                 ),
               ),

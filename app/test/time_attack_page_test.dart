@@ -5,6 +5,8 @@ import 'package:brain_math/features/time_attack/presentation/time_attack_page.da
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fake_ink.dart';
+
 class _Gateway implements RankedGateway {
   final List<RankedSubmissionAnswer> submitted = [];
 
@@ -51,11 +53,16 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     var now = DateTime(2026, 10, 29, 9);
     final gateway = _Gateway();
+    final ink = FakeInk();
     final controller =
         TimeAttackSessionController(clock: () => now, rankedGateway: gateway);
 
     await tester.pumpWidget(MaterialApp(
-        home: TimeAttackPage(controller: controller, showLeaderboard: false)));
+        home: TimeAttackPage(
+      controller: controller,
+      digitalInkService: ink,
+      showLeaderboard: false,
+    )));
     await tester.tap(find.text('사칙연산'));
     await tester.tap(find.byKey(const Key('time-attack-start')));
     await tester.pump();
@@ -63,11 +70,7 @@ void main() {
     expect(controller.gameMode, GameMode.fourOperations);
     expect(controller.isRunning, isTrue);
 
-    await tester.tap(find.byTooltip('키보드로 입력'));
-    await tester.pump();
-    final input = find.byKey(const Key('time-attack-answer'));
-    await tester.enterText(input, '${controller.currentProblem!.answer}');
-    await tester.pump();
+    await writeAnswer(tester, ink, '${controller.currentProblem!.answer}');
     now = now.add(const Duration(seconds: 2));
     final submit = find.byKey(const Key('time-attack-submit'));
     await tester.tap(submit);
@@ -90,7 +93,11 @@ void main() {
       (tester) async {
     final controller = TimeAttackSessionController();
     await tester.pumpWidget(MaterialApp(
-        home: TimeAttackPage(controller: controller, online: false)));
+        home: TimeAttackPage(
+      controller: controller,
+      digitalInkService: FakeInk(),
+      online: false,
+    )));
     expect(find.textContaining('오프라인 연습'), findsOneWidget);
     await tester.tap(find.byKey(const Key('time-attack-start')));
     await tester.pump();

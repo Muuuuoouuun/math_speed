@@ -60,7 +60,6 @@ class GameSessionController extends ChangeNotifier {
   double _lastBonusMultiplier = 1;
   int _passCount = 0;
   String _recognizedText = '';
-  String _manualFallback = '';
   bool? _lastAttemptCorrect;
   int _lastBonusAwardedMs = 0;
   String _lastSubmittedAnswer = '';
@@ -87,7 +86,6 @@ class GameSessionController extends ChangeNotifier {
   double get timeRatio =>
       (_timeLeftMs / gameModeConfig.maxTimeMs).clamp(0.0, 1.0).toDouble();
   String get recognizedText => _recognizedText;
-  String get manualFallback => _manualFallback;
   InkMetrics get currentInkMetrics => _currentInkMetrics;
   MathProblem? get currentProblem => _currentProblem;
   bool? get lastAttemptCorrect => _lastAttemptCorrect;
@@ -115,9 +113,8 @@ class GameSessionController extends ChangeNotifier {
     return 0;
   }
 
-  /// 지금 쓴 답(손글씨 우선, 없으면 직접 입력)을 채점 규칙대로 정리한 값.
-  String get pendingAnswer =>
-      normalizeMathAnswer(_recognizedText.isEmpty ? _manualFallback : _recognizedText);
+  /// 손글씨로 쓴 답을 채점 규칙대로 정리한 값.
+  String get pendingAnswer => normalizeMathAnswer(_recognizedText);
 
   /// 지금 쓴 답이 정답과 같은지. 같으면 버튼을 누르지 않아도 넘어갑니다.
   ///
@@ -161,7 +158,6 @@ class GameSessionController extends ChangeNotifier {
     _attempts.clear();
     _resetRoundExtras();
     _recognizedText = '';
-    _manualFallback = '';
     _lastAttemptCorrect = null;
     _lastBonusAwardedMs = 0;
     _lastSubmittedAnswer = '';
@@ -210,7 +206,6 @@ class GameSessionController extends ChangeNotifier {
     _resetRoundExtras();
     _currentProblem = null;
     _recognizedText = '';
-    _manualFallback = '';
     _lastAttemptCorrect = null;
     _lastBonusAwardedMs = 0;
     _lastSubmittedAnswer = '';
@@ -222,11 +217,6 @@ class GameSessionController extends ChangeNotifier {
 
   void updateRecognitionPreview(String value) {
     _recognizedText = value.trim();
-    notifyListeners();
-  }
-
-  void updateManualFallback(String value) {
-    _manualFallback = value.trim();
     notifyListeners();
   }
 
@@ -249,10 +239,9 @@ class GameSessionController extends ChangeNotifier {
       return false;
     }
 
-    final rawInput = _recognizedText.isEmpty ? _manualFallback : _recognizedText;
     // 서버 채점과 같은 규칙으로 정리합니다. 인식기가 흘린 쉼표나 마침표 때문에
     // 맞게 쓴 답이 오답이 되는 일을 막습니다.
-    final normalized = normalizeMathAnswer(rawInput);
+    final normalized = normalizeMathAnswer(_recognizedText);
     if (normalized.isEmpty) {
       return false;
     }
@@ -321,7 +310,6 @@ class GameSessionController extends ChangeNotifier {
     _lastSubmittedAnswer = submitted ?? '';
     _lastExpectedAnswer = problem.answer;
     _recognizedText = '';
-    _manualFallback = '';
     _currentInkMetrics = InkMetrics.empty;
     _currentProblemStartedAt = _now();
     _currentProblem = _drawProblem();
@@ -389,7 +377,6 @@ class GameSessionController extends ChangeNotifier {
     _phase = RoundPhase.finished;
     _currentProblem = null;
     _recognizedText = '';
-    _manualFallback = '';
     _currentInkMetrics = InkMetrics.empty;
     _clearRevision++;
     onRoundFinished?.call(this);

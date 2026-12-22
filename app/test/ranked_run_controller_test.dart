@@ -123,7 +123,7 @@ void main() {
 
     for (var i = 0; i < 3; i++) {
       clock.advance(const Duration(milliseconds: 1500));
-      controller.updateManualFallback('${i + 1}');
+      controller.updateRecognitionPreview('${i + 1}');
       expect(await controller.submitCurrentProblem(), isTrue);
     }
 
@@ -144,7 +144,7 @@ void main() {
     await controller.start(level: 1);
 
     clock.advance(const Duration(seconds: 2));
-    controller.updateManualFallback('7');
+    controller.updateRecognitionPreview('7');
     await controller.submitCurrentProblem();
 
     await controller.giveUpAndSubmit();
@@ -164,7 +164,7 @@ void main() {
     final controller = build(repository);
     await controller.start(level: 1);
 
-    controller.updateManualFallback('5');
+    controller.updateRecognitionPreview('5');
     await controller.submitCurrentProblem();
 
     expect(controller.phase, RankedPhase.failed);
@@ -199,7 +199,7 @@ void main() {
     final controller = build(repository);
     await controller.start(level: 1);
 
-    controller.updateManualFallback('1');
+    controller.updateRecognitionPreview('1');
     await controller.submitCurrentProblem();
 
     expect(repository.submissions.single.single.elapsedMs, 250);
@@ -221,7 +221,7 @@ void main() {
     await controller.start(level: 1);
 
     final answer = controller.currentProblem!.answer;
-    controller.updateManualFallback('$answer');
+    controller.updateRecognitionPreview('$answer');
     await controller.submitCurrentProblem();
 
     expect(controller.lastAnswerCorrect, isTrue);
@@ -235,11 +235,11 @@ void main() {
     await controller.start(level: 1);
 
     final first = controller.currentProblem!.answer;
-    controller.updateManualFallback('$first');
+    controller.updateRecognitionPreview('$first');
     await controller.submitCurrentProblem();
 
     final second = controller.currentProblem!.answer;
-    controller.updateManualFallback('${second + 1}');
+    controller.updateRecognitionPreview('${second + 1}');
     await controller.submitCurrentProblem();
 
     expect(controller.lastAnswerCorrect, isFalse);
@@ -268,7 +268,7 @@ void main() {
     await controller.start(level: 1);
 
     final answer = controller.currentProblem!.answer;
-    controller.updateManualFallback('$answer');
+    controller.updateRecognitionPreview('$answer');
     await controller.submitCurrentProblem();
     await controller.giveUpAndSubmit();
 

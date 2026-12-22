@@ -1,15 +1,17 @@
+import 'dart:async';
+
 import 'package:brain_math/core/bootstrap/app_environment.dart';
 import 'package:brain_math/core/theme/app_theme.dart';
 import 'package:brain_math/features/game/data/practice_record_store.dart';
 import 'package:brain_math/features/game/domain/game_mode.dart';
 import 'package:brain_math/features/game/presentation/brain_training_page.dart';
 import 'package:brain_math/features/game/presentation/widgets/stage_kit.dart';
-import 'package:brain_math/features/ink/application/digital_ink_service.dart';
-import 'package:brain_math/features/ink/domain/ink_models.dart';
 import 'package:brain_math/features/ink/presentation/ink_canvas.dart';
 import 'package:brain_math/features/profile/domain/player_profile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_ink.dart';
 
 /// 화면 크기를 바꿔 가며 확인합니다. RenderFlex 오버플로가 나면 테스트가
 /// 곧바로 실패하므로, 이 목록이 레이아웃 회귀를 막아 줍니다.
@@ -27,32 +29,8 @@ class _FakeClock {
   void advance(Duration duration) => value = value.add(duration);
 }
 
-/// 정해 둔 글자를 읽어 주는 인식기. [text]가 null이면 인식에 실패합니다.
-class _FakeInk implements DigitalInkService {
-  _FakeInk([this.text]);
-
-  String? text;
-
-  @override
-  Future<void> ensureModelDownloaded() async {}
-
-  @override
-  Future<RecognitionPreview?> recognize(
-    List<InkStrokeData> strokes, {
-    double writingAreaWidth = 320,
-    double writingAreaHeight = 180,
-  }) async {
-    final value = text;
-    if (value == null) throw StateError('모델 없음');
-    return RecognitionPreview(text: value, score: 1);
-  }
-
-  @override
-  Future<void> dispose() async {}
-}
-
 Widget _app({
-  DigitalInkService? ink,
+  FakeInk? ink,
   bool online = false,
   PlayerProfile? profile,
   _FakeClock? clock,
@@ -64,7 +42,7 @@ Widget _app({
       environment: AppEnvironment(firebaseReady: online),
       profile: profile,
       clock: clock?.call,
-      digitalInkService: ink ?? _FakeInk(),
+      digitalInkService: ink ?? FakeInk(),
       recordStore: store ?? InMemoryPracticeRecordStore(),
     ),
   );
@@ -88,26 +66,6 @@ String _prompt(WidgetTester tester) => tester
     .widgetList<Text>(find.byType(Text))
     .map((widget) => widget.data ?? '')
     .lastWhere(RegExp(r'^\d+ [+-] \d+$').hasMatch);
-
-Future<void> _typeAnswer(WidgetTester tester, String value) async {
-  final field = find.byType(TextField);
-  if (field.evaluate().isEmpty) {
-    await tester.tap(find.byTooltip('키보드로 입력'));
-    await tester.pump();
-  }
-  await tester.enterText(field, value);
-  await tester.pump();
-}
-
-/// 쓰는 칸에 세로획 하나를 긋습니다.
-Future<void> _drawStroke(WidgetTester tester) async {
-  final gesture = await tester.startGesture(tester.getCenter(find.byType(InkCanvas)));
-  for (var i = 0; i < 6; i++) {
-    await gesture.moveBy(const Offset(0, 8));
-  }
-  await gesture.up();
-  await tester.pump(const Duration(milliseconds: 100));
-}
 
 const PlayerProfile _profile = PlayerProfile(
   uid: 'uid-1',
@@ -311,33 +269,17 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('정답을 쓰면 버튼을 누르지 않아도 넘어간다', (tester) async {
-    await _setScreen(tester, const Size(430, 932));
-    await tester.pumpWidget(_app());
-    await _settle(tester);
-    await _startRound(tester);
-
-    await _typeAnswer(tester, '${_visibleAnswer(tester)}');
-    expect(find.textContaining('+1.7초'), findsNothing);
-
-    await tester.pump(const Duration(milliseconds: 300));
-    await _settle(tester);
-    expect(find.textContaining('+1.7초'), findsOneWidget);
-
-    await _unmount(tester);
-  });
-
   testWidgets('손글씨로 정답을 쓰면 문제 옆에 뜨고 저절로 넘어간다', (tester) async {
     await _setScreen(tester, const Size(430, 932));
-    final ink = _FakeInk('');
+    final ink = FakeInk();
     await tester.pumpWidget(_app(ink: ink));
     await _settle(tester);
     await _startRound(tester);
 
     final answer = '${_visibleAnswer(tester)}';
-    ink.text = answer;
-    await _drawStroke(tester);
+    await writeAnswer(tester, ink, answer);
     expect(_slot(tester), answer);
+    expect(find.textContaining('+1.7초'), findsNothing);
     expect(tester.widget<AnswerSlot>(find.byType(AnswerSlot)).correct, isTrue);
     expect(find.byTooltip('지우기'), findsOneWidget);
 
@@ -351,11 +293,12 @@ void main() {
 
   testWidgets('되돌리기로 획이 다 없어지면 읽은 답도 사라진다', (tester) async {
     await _setScreen(tester, const Size(430, 932));
-    await tester.pumpWidget(_app(ink: _FakeInk('999')));
+    final ink = FakeInk();
+    await tester.pumpWidget(_app(ink: ink));
     await _settle(tester);
     await _startRound(tester);
 
-    await _drawStroke(tester);
+    await writeAnswer(tester, ink, '999');
     expect(_slot(tester), '999');
     await tester.tap(find.byTooltip('되돌리기'));
     await _settle(tester);
@@ -364,17 +307,36 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('손글씨를 못 읽으면 키보드 입력으로 바뀐다', (tester) async {
+  testWidgets('답을 내는 방법은 손글씨뿐이다', (tester) async {
     await _setScreen(tester, const Size(430, 932));
-    await tester.pumpWidget(_app(ink: _FakeInk()));
+    await tester.pumpWidget(_app());
     await _settle(tester);
     await _startRound(tester);
 
-    await _drawStroke(tester);
+    expect(find.byType(InkCanvas), findsOneWidget);
+    expect(find.byType(EditableText), findsNothing);
+    expect(find.byIcon(Icons.keyboard_rounded), findsNothing);
+
+    await _unmount(tester);
+  });
+
+  testWidgets('글씨를 못 읽으면 다시 써 달라고 하고, 다시 쓰면 풀린다', (tester) async {
+    await _setScreen(tester, const Size(320, 568));
+    final ink = FakeInk();
+    await tester.pumpWidget(_app(ink: ink));
     await _settle(tester);
-    expect(find.byType(InkCanvas), findsNothing);
-    expect(find.text('손글씨 인식을 준비하지 못했어요'), findsOneWidget);
-    await _typeAnswer(tester, '${_visibleAnswer(tester)}');
+    await _startRound(tester);
+
+    await writeAnswer(tester, ink, '');
+    expect(find.textContaining('못 읽었어요'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.textContaining('못 읽었어요'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('지우기'));
+    await _settle(tester);
+    await writeAnswer(tester, ink, '${_visibleAnswer(tester)}');
+    expect(find.textContaining('못 읽었어요'), findsNothing);
     await tester.pump(const Duration(milliseconds: 300));
     await _settle(tester);
     expect(find.textContaining('+1.7초'), findsOneWidget);
@@ -382,33 +344,52 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('키보드가 올라와도 입력 칸과 버튼이 넘치지 않고 포커스가 남는다', (tester) async {
+  testWidgets('손글씨 인식기가 준비된 뒤에 카운트다운을 센다', (tester) async {
     await _setScreen(tester, const Size(320, 568));
-    addTearDown(tester.view.resetViewInsets);
-    await tester.pumpWidget(_app());
-    await _settle(tester);
-    await _startRound(tester);
-    await tester.tap(find.byTooltip('키보드로 입력'));
-    await tester.pump();
-    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    final gate = Completer<void>();
+    await tester.pumpWidget(_app(ink: FakeInk(gate: gate)));
     await _settle(tester);
 
-    await tester.enterText(find.byType(TextField), '${_visibleAnswer(tester) + 1}');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.tap(find.text('시작하기'));
     await _settle(tester);
-    expect(find.textContaining('아깝다!'), findsOneWidget);
-    expect(tester.testTextInput.isVisible, isTrue);
+    expect(find.text('손글씨 준비 중'), findsOneWidget);
+    expect(find.byKey(const Key('countdown-number')), findsNothing);
+
+    gate.complete();
+    await _settle(tester);
+    expect(find.byKey(const Key('countdown-number')), findsOneWidget);
+
+    await _unmount(tester);
+  });
+
+  testWidgets('인식기를 못 받으면 이유를 알리고 다시 시도할 수 있다', (tester) async {
+    await _setScreen(tester, const Size(320, 568));
+    final ink = FakeInk(missing: true);
+    await tester.pumpWidget(_app(ink: ink));
+    await _settle(tester);
+
+    expect(find.textContaining('인터넷을 확인해 주세요'), findsOneWidget);
+    _expectOnScreen(tester, find.text('다시 시도하기'));
+    await tester.tap(find.text('다시 시도하기'));
+    await _settle(tester);
+    expect(find.byKey(const Key('countdown-number')), findsNothing);
+
+    ink.missing = false;
+    await tester.tap(find.text('다시 시도하기'));
+    await _settle(tester);
+    expect(find.byKey(const Key('countdown-number')), findsOneWidget);
 
     await _unmount(tester);
   });
 
   testWidgets('틀린 답은 자동으로 채점하지 않는다', (tester) async {
     await _setScreen(tester, const Size(430, 932));
-    await tester.pumpWidget(_app());
+    final ink = FakeInk();
+    await tester.pumpWidget(_app(ink: ink));
     await _settle(tester);
     await _startRound(tester);
 
-    await _typeAnswer(tester, '${_visibleAnswer(tester) + 1}');
+    await writeAnswer(tester, ink, '${_visibleAnswer(tester) + 1}');
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.textContaining('아깝다!'), findsNothing);
 
@@ -440,12 +421,13 @@ void main() {
       await _setScreen(tester, size);
       final clock = _FakeClock();
       final store = InMemoryPracticeRecordStore();
-      await tester.pumpWidget(_app(clock: clock, store: store));
+      final ink = FakeInk();
+      await tester.pumpWidget(_app(ink: ink, clock: clock, store: store));
       await _settle(tester);
       await _startRound(tester);
 
       // 한 문제는 맞히고, 한 문제는 넘깁니다.
-      await _typeAnswer(tester, '${_visibleAnswer(tester)}');
+      await writeAnswer(tester, ink, '${_visibleAnswer(tester)}');
       await tester.pump(const Duration(milliseconds: 300));
       await _settle(tester);
       await tester.tap(find.byTooltip('넘기기'));

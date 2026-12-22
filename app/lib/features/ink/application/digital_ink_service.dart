@@ -1,15 +1,12 @@
 ﻿import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart';
 
+import '../domain/digit_reading.dart';
 import '../domain/ink_models.dart';
 
 class RecognitionPreview {
-  const RecognitionPreview({
-    required this.text,
-    required this.score,
-  });
+  const RecognitionPreview({required this.text});
 
   final String text;
-  final double score;
 }
 
 class DigitalInkService {
@@ -26,11 +23,18 @@ class DigitalInkService {
     // ModelManager는 모델 객체가 아니라 BCP 47 언어 태그 문자열을 받습니다.
     final isDownloaded = await _modelManager.isModelDownloaded(_languageCode);
     if (!isDownloaded) {
-      await _modelManager.downloadModel(_languageCode);
+      // 기본값은 Wi-Fi 전용이라, 모바일 데이터에서는 실패도 없이 끝없이 기다립니다.
+      // 답을 쓰려면 꼭 필요한 파일이니 어떤 연결에서든 받습니다.
+      final downloaded = await _modelManager.downloadModel(
+        _languageCode,
+        isWifiRequired: false,
+      );
+      if (!downloaded) throw StateError('손글씨 모델을 받지 못했어요.');
     }
     _recognizer ??= DigitalInkRecognizer(languageCode: _languageCode);
   }
 
+  /// 쓴 숫자를 읽습니다. 숫자로 읽을 수 있는 후보가 없으면 null입니다.
   Future<RecognitionPreview?> recognize(
     List<InkStrokeData> strokes, {
     double writingAreaWidth = 320,
@@ -66,15 +70,8 @@ class DigitalInkService {
     );
 
     final candidates = await _recognizer!.recognize(ink, context: context);
-    if (candidates.isEmpty) {
-      return null;
-    }
-
-    final best = candidates.first;
-    return RecognitionPreview(
-      text: best.text,
-      score: best.score,
-    );
+    final digits = readDigits(candidates.map((candidate) => candidate.text));
+    return digits.isEmpty ? null : RecognitionPreview(text: digits);
   }
 
   Future<void> dispose() async {

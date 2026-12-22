@@ -69,7 +69,6 @@ class RankedRunController extends ChangeNotifier {
   int _localCorrectCount = 0;
   int _localCombo = 0;
   String _recognizedText = '';
-  String _manualFallback = '';
   InkMetrics _inkMetrics = InkMetrics.empty;
   List<InkStrokeData> _strokes = const <InkStrokeData>[];
   DateTime? _problemStartedAt;
@@ -82,7 +81,6 @@ class RankedRunController extends ChangeNotifier {
   int get currentIndex => _currentIndex;
   int get clearRevision => _clearRevision;
   String get recognizedText => _recognizedText;
-  String get manualFallback => _manualFallback;
   InkMetrics get inkMetrics => _inkMetrics;
   RankedSubmissionResult? get result => _result;
   MathProblem? get currentProblem =>
@@ -151,11 +149,6 @@ class RankedRunController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateManualFallback(String value) {
-    _manualFallback = value.trim();
-    notifyListeners();
-  }
-
   void updateInk(List<InkStrokeData> strokes) {
     _strokes = strokes;
     _inkMetrics = InkMetrics(
@@ -179,9 +172,8 @@ class RankedRunController extends ChangeNotifier {
   /// 답이 비어 있으면 아무 일도 하지 않고 false를 돌려줍니다.
   Future<bool> submitCurrentProblem() async {
     if (_phase != RankedPhase.playing) return false;
-    final raw = _recognizedText.isEmpty ? _manualFallback : _recognizedText;
     // 서버가 채점 직전에 하는 정리를 그대로 미리 합니다.
-    final normalized = normalizeMathAnswer(raw);
+    final normalized = normalizeMathAnswer(_recognizedText);
     if (normalized.isEmpty) return false;
 
     _recordAnswer(normalized);
@@ -272,7 +264,6 @@ class RankedRunController extends ChangeNotifier {
 
   void _resetInput() {
     _recognizedText = '';
-    _manualFallback = '';
     _strokes = const <InkStrokeData>[];
     _inkMetrics = InkMetrics.empty;
   }

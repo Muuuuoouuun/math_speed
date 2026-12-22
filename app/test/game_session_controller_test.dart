@@ -52,7 +52,7 @@ void main() {
 
       controller.startRound(mode: GameMode.simpleCalculation, seed: 7);
       final answer = controller.currentProblem!.answer;
-      controller.updateManualFallback('$answer');
+      controller.updateRecognitionPreview('$answer');
 
       expect(controller.submitCurrentProblem(), isTrue);
       expect(controller.lastAttemptCorrect, isTrue);
@@ -67,7 +67,7 @@ void main() {
 
       controller.startRound(mode: GameMode.simpleCalculation, seed: 11);
       final expected = controller.currentProblem!.answer;
-      controller.updateManualFallback('${expected + 1}');
+      controller.updateRecognitionPreview('${expected + 1}');
 
       expect(controller.submitCurrentProblem(), isTrue);
       expect(controller.lastAttemptCorrect, isFalse);
@@ -119,7 +119,7 @@ void main() {
     addTearDown(controller.dispose);
 
     controller.startRound(mode: GameMode.simpleCalculation);
-    controller.updateManualFallback('???');
+    controller.updateRecognitionPreview('???');
 
     expect(controller.submitCurrentProblem(), isFalse);
     expect(controller.attemptCount, 0);

@@ -6,32 +6,16 @@ import 'package:brain_math/features/game/data/ranked_session_repository.dart';
 import 'package:brain_math/features/game/domain/leaderboard_models.dart';
 import 'package:brain_math/features/game/domain/ranked_models.dart';
 import 'package:brain_math/features/game/presentation/ranked_run_page.dart';
-import 'package:brain_math/features/ink/application/digital_ink_service.dart';
-import 'package:brain_math/features/ink/domain/ink_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_ink.dart';
 
 const List<Size> _screens = <Size>[
   Size(320, 568),
   Size(430, 932),
   Size(834, 1194),
 ];
-
-class _FakeInkService implements DigitalInkService {
-  @override
-  Future<void> ensureModelDownloaded() async {}
-
-  @override
-  Future<RecognitionPreview?> recognize(
-    List<InkStrokeData> strokes, {
-    double writingAreaWidth = 320,
-    double writingAreaHeight = 180,
-  }) async =>
-      null;
-
-  @override
-  Future<void> dispose() async {}
-}
 
 class _FakeLeaderboardRepository implements LeaderboardRepository {
   _FakeLeaderboardRepository({this.entries = const <LeaderboardEntry>[]});
@@ -54,9 +38,11 @@ class _FakeSessionRepository implements RankedSessionRepository {
   final int problemCount;
   final Object? createError;
   final Completer<void>? gate;
+  int created = 0;
 
   @override
   Future<RankedSessionEnvelope> createRankedSession({required int level}) async {
+    created++;
     if (gate != null) await gate!.future;
     if (createError != null) throw createError!;
     return RankedSessionEnvelope(
@@ -89,6 +75,7 @@ class _FakeSessionRepository implements RankedSessionRepository {
 
 Widget _page({
   required RankedSessionRepository session,
+  FakeInk? ink,
   LeaderboardRepository? leaderboard,
 }) {
   return MaterialApp(
@@ -97,7 +84,7 @@ Widget _page({
       level: 1,
       sessionRepository: session,
       leaderboardRepository: leaderboard ?? _FakeLeaderboardRepository(),
-      digitalInkService: _FakeInkService(),
+      digitalInkService: ink ?? FakeInk(),
     ),
   );
 }
@@ -119,13 +106,8 @@ Future<void> _unmount(WidgetTester tester) async {
   await tester.pump();
 }
 
-Future<void> _answer(WidgetTester tester, String value) async {
-  if (find.byType(TextField).evaluate().isEmpty) {
-    await tester.tap(find.byTooltip('키보드로 입력'));
-    await tester.pump();
-  }
-  await tester.enterText(find.byType(TextField), value);
-  await tester.pump();
+Future<void> _answer(WidgetTester tester, FakeInk ink, String value) async {
+  await writeAnswer(tester, ink, value);
   await tester.tap(find.textContaining(RegExp('다음 문제|제출하기')));
   await _settle(tester);
 }
@@ -160,14 +142,15 @@ void main() {
     testWidgets('${size.width.toInt()}x${size.height.toInt()} 랭크전 화면이 넘치지 않는다',
         (tester) async {
       await _setScreen(tester, size);
-      await tester.pumpWidget(_page(session: _FakeSessionRepository()));
+      final ink = FakeInk();
+      await tester.pumpWidget(_page(session: _FakeSessionRepository(), ink: ink));
       await _settle(tester);
 
       expect(find.text('1 / 3'), findsOneWidget);
       expect(find.text('다음 문제'), findsOneWidget);
 
       // 한 문제 풀어 결과가 뜬 상태에서도 넘치지 않아야 합니다.
-      await _answer(tester, '1');
+      await _answer(tester, ink, '1');
 
       expect(find.text('2 / 3'), findsOneWidget);
       expect(
@@ -183,8 +166,10 @@ void main() {
 
   testWidgets('문제를 다 풀면 서버 점수와 순위를 보여 준다', (tester) async {
     await _setScreen(tester, const Size(430, 932));
+    final ink = FakeInk();
     await tester.pumpWidget(
       _page(
+        ink: ink,
         session: _FakeSessionRepository(problemCount: 2),
         leaderboard: _FakeLeaderboardRepository(
           entries: const <LeaderboardEntry>[
@@ -197,7 +182,7 @@ void main() {
     await _settle(tester);
 
     for (var i = 0; i < 2; i++) {
-      await _answer(tester, '${i + 1}');
+      await _answer(tester, ink, '${i + 1}');
     }
 
     expect(find.text('서버에 저장된 점수'), findsOneWidget);
@@ -205,6 +190,25 @@ void main() {
 
     await _reveal(tester, find.text('서울 두뇌 초등학교'));
     expect(find.text('980'), findsOneWidget);
+
+    await _unmount(tester);
+  });
+
+  testWidgets('손글씨 인식기가 없으면 세션을 열지 않고 다시 시도하게 한다', (tester) async {
+    await _setScreen(tester, const Size(430, 932));
+    final ink = FakeInk(missing: true);
+    final session = _FakeSessionRepository();
+    await tester.pumpWidget(_page(session: session, ink: ink));
+    await _settle(tester);
+    expect(find.text('손글씨를 준비하지 못했어요'), findsOneWidget);
+    expect(session.created, 0);
+
+    ink.missing = false;
+    await tester.tap(find.text('다시 시도하기'));
+    await _settle(tester);
+    await _settle(tester);
+    expect(session.created, 1);
+    expect(find.text('1 / 3'), findsOneWidget);
 
     await _unmount(tester);
   });

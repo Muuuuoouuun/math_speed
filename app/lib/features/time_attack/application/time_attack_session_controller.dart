@@ -70,7 +70,6 @@ class TimeAttackSessionController extends ChangeNotifier {
   final List<ProblemAttemptResult> _attempts = <ProblemAttemptResult>[];
   final List<ProblemSubmissionRecord> _records = <ProblemSubmissionRecord>[];
   String _recognizedText = '';
-  String _manualFallback = '';
   bool? _lastAttemptCorrect;
   int _lastBonusAwardedMs = 0;
   String _lastSubmittedAnswer = '';
@@ -103,7 +102,6 @@ class TimeAttackSessionController extends ChangeNotifier {
   bool get isRunning => _isRunning;
   bool get isGameOver => _hasFinished;
   String get recognizedText => _recognizedText;
-  String get manualFallback => _manualFallback;
   TimeAttackInkMetrics get currentInkMetrics => _currentInkMetrics;
   MathProblem? get currentProblem => _currentProblem;
   bool? get lastAttemptCorrect => _lastAttemptCorrect;
@@ -118,9 +116,8 @@ class TimeAttackSessionController extends ChangeNotifier {
   RankedSubmissionResult? get rankedResult => _rankedResult;
   String? get rankedError => _rankedError;
 
-  /// 현재 입력으로 제출하면 채점될 답입니다. 손글씨 인식값이 우선이고, 없으면 직접 입력값을 씁니다.
-  String get pendingAnswer => normalizeAnswer(
-      _recognizedText.isEmpty ? _manualFallback : _recognizedText);
+  /// 현재 입력으로 제출하면 채점될 답입니다. 손글씨 인식값만 씁니다.
+  String get pendingAnswer => normalizeAnswer(_recognizedText);
 
   int get attemptCount => _attempts.length;
   BrainScoreBreakdown get scoreBreakdown =>
@@ -233,11 +230,6 @@ class TimeAttackSessionController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateManualFallback(String value) {
-    _manualFallback = value.trim();
-    notifyListeners();
-  }
-
   void updateInkMetrics(TimeAttackInkMetrics metrics) {
     _currentInkMetrics = metrics;
     notifyListeners();
@@ -311,7 +303,6 @@ class TimeAttackSessionController extends ChangeNotifier {
     _lastSubmittedAnswer = normalized;
     _lastExpectedAnswer = problem.answer;
     _recognizedText = '';
-    _manualFallback = '';
     _currentInkMetrics = TimeAttackInkMetrics.empty;
     _currentProblemStartedAt = now;
     _currentProblem = _problemGenerator.generateProblem(
@@ -392,7 +383,6 @@ class TimeAttackSessionController extends ChangeNotifier {
     _records.clear();
     _cachedScore = null;
     _recognizedText = '';
-    _manualFallback = '';
     _lastAttemptCorrect = null;
     _lastBonusAwardedMs = 0;
     _lastSubmittedAnswer = '';
@@ -414,7 +404,6 @@ class TimeAttackSessionController extends ChangeNotifier {
     _hasFinished = true;
     _currentProblem = null;
     _recognizedText = '';
-    _manualFallback = '';
     _currentInkMetrics = TimeAttackInkMetrics.empty;
     _clearRevision++;
 

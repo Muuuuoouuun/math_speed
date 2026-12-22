@@ -73,7 +73,7 @@ void main() {
   void answerCorrectly(TimeAttackSessionController controller,
       {int thinkMs = 1200}) {
     clock.advance(thinkMs);
-    controller.updateManualFallback('${controller.currentProblem!.answer}');
+    controller.updateRecognitionPreview('${controller.currentProblem!.answer}');
     expect(controller.submitCurrentProblem(), isTrue);
   }
 
@@ -105,7 +105,7 @@ void main() {
     controller.startRound(mode: GameMode.simpleCalculation, seed: 1);
     final answer = controller.currentProblem!.answer;
 
-    controller.updateManualFallback('999');
+    controller.updateRecognitionPreview('999');
     controller.updateRecognitionPreview(' ${'$answer'.replaceAll('1', 'l')} ');
     expect(controller.pendingAnswer, '$answer');
     expect(controller.submitCurrentProblem(), isTrue);
@@ -119,7 +119,7 @@ void main() {
 
     expect(controller.submitCurrentProblem(), isFalse);
     answerCorrectly(controller);
-    controller.updateManualFallback('-1');
+    controller.updateRecognitionPreview('-1');
     expect(controller.submitCurrentProblem(), isTrue);
     expect(controller.currentCombo, 0);
     expect(controller.lastExpectedAnswer, isNotNull);
@@ -254,7 +254,7 @@ void main() {
     expect(controller.isRunning, isFalse);
     expect(controller.isGameOver, isTrue);
     expect(gateway.submissions.single, hasLength(400));
-    controller.updateManualFallback('1');
+    controller.updateRecognitionPreview('1');
     expect(controller.submitCurrentProblem(), isFalse);
     controller.tick();
     expect(gateway.submissions, hasLength(1));
@@ -302,7 +302,7 @@ void main() {
     final controller = TimeAttackSessionController(clock: () => clock.now);
     addTearDown(controller.dispose);
     controller.startRound(seed: 3);
-    controller.updateManualFallback('${controller.currentProblem!.answer}');
+    controller.updateRecognitionPreview('${controller.currentProblem!.answer}');
     clock.advance(controller.timeLeftMs + 1);
 
     expect(controller.submitCurrentProblem(), isFalse);

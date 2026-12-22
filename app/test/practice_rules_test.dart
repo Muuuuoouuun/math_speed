@@ -6,9 +6,9 @@ import 'package:brain_math/features/game/presentation/widgets/game_pieces.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 정답을 직접 입력해서 제출합니다.
+/// 정답을 써서 제출합니다.
 void _answerCorrectly(GameSessionController controller) {
-  controller.updateManualFallback('${controller.currentProblem!.answer}');
+  controller.updateRecognitionPreview('${controller.currentProblem!.answer}');
   expect(controller.submitCurrentProblem(), isTrue);
 }
 
@@ -64,7 +64,7 @@ void main() {
       }
       expect(controller.fireLevel, 1);
 
-      controller.updateManualFallback('${controller.currentProblem!.answer + 1}');
+      controller.updateRecognitionPreview('${controller.currentProblem!.answer + 1}');
       controller.submitCurrentProblem();
 
       expect(controller.fireLevel, 0);
@@ -87,17 +87,6 @@ void main() {
 
       controller.updateRecognitionPreview('$answer.');
       expect(controller.inputMatchesAnswer, isTrue);
-    });
-
-    test('손글씨가 있으면 직접 입력보다 손글씨를 본다', () {
-      final controller = GameSessionController();
-      addTearDown(controller.dispose);
-      controller.startRound(mode: GameMode.simpleCalculation, seed: 2);
-      final answer = controller.currentProblem!.answer;
-
-      controller.updateManualFallback('$answer');
-      controller.updateRecognitionPreview('${answer + 3}');
-      expect(controller.inputMatchesAnswer, isFalse);
     });
 
     test('판이 끝나면 자동 채점 대상이 없다', () {
@@ -153,7 +142,7 @@ void main() {
     controller.startRound(mode: GameMode.simpleCalculation, seed: 31);
     final problem = controller.currentProblem!;
 
-    controller.updateManualFallback('${problem.answer + 2}');
+    controller.updateRecognitionPreview('${problem.answer + 2}');
     controller.submitCurrentProblem();
 
     final missed = controller.missedProblems.single;

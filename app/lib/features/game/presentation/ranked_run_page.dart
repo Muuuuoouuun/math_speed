@@ -8,6 +8,7 @@ import '../../../core/widgets/paper_backdrop.dart';
 import '../../../core/widgets/paper_card.dart';
 import '../../../core/widgets/pencil_doodles.dart';
 import '../../ink/application/digital_ink_service.dart';
+import '../../ink/application/ink_reader.dart';
 import '../../ink/domain/ink_models.dart';
 import '../../profile/domain/profile_catalog.dart';
 import '../application/ranked_run_controller.dart';
@@ -44,13 +45,9 @@ class RankedRunPage extends StatefulWidget {
 class _RankedRunPageState extends State<RankedRunPage> {
   late final RankedRunController _controller;
   late final LeaderboardRepository _leaderboardRepository;
-  DigitalInkService? _digitalInkService;
+  late final InkReader _ink;
 
-  final TextEditingController _fallbackController = TextEditingController();
-  Timer? _recognitionDebounce;
   int _undoRevision = 0;
-  bool _typing = false;
-  String? _inkNotice;
   Duration _longestTimeLeft = Duration.zero;
 
   String _leaderboardScope = 'school';
@@ -64,8 +61,24 @@ class _RankedRunPageState extends State<RankedRunPage> {
     _controller = RankedRunController(sessionRepository: widget.sessionRepository)
       ..addListener(_onPhaseChanged);
     _leaderboardRepository = widget.leaderboardRepository ?? LeaderboardRepository();
-    _digitalInkService = widget.digitalInkService ?? DigitalInkService(languageCode: 'ko');
-    unawaited(_controller.start(level: widget.level));
+    _ink = InkReader(
+      service: widget.digitalInkService,
+      revision: () => _controller.clearRevision,
+      onRead: _controller.updateRecognitionPreview,
+    );
+    unawaited(_open());
+    _ink.addListener(_onInkChanged);
+  }
+
+  /// 세션을 받는 순간부터 마감 시간이 가므로, 손글씨 인식기를 먼저 준비합니다.
+  Future<void> _open() async {
+    final ready = await _ink.prepare();
+    if (!mounted || !ready) return;
+    await _controller.start(level: widget.level);
+  }
+
+  void _onInkChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onPhaseChanged() {
@@ -81,58 +94,20 @@ class _RankedRunPageState extends State<RankedRunPage> {
 
   @override
   void dispose() {
-    _recognitionDebounce?.cancel();
+    _ink.dispose();
     _controller.removeListener(_onPhaseChanged);
     _controller.dispose();
-    _fallbackController.dispose();
-    unawaited(_digitalInkService?.dispose());
     super.dispose();
   }
 
-  Future<void> _handleInkChanged(List<InkStrokeData> strokes, Size canvasSize) async {
+  void _handleInkChanged(List<InkStrokeData> strokes, Size canvasSize) {
     _controller.updateInk(strokes);
-
-    _recognitionDebounce?.cancel();
-    if (strokes.isEmpty) {
-      _controller.updateRecognitionPreview('');
-      return;
-    }
-    final revision = _controller.clearRevision;
-    _recognitionDebounce = Timer(const Duration(milliseconds: 90), () async {
-      try {
-        final preview = await _digitalInkService?.recognize(
-          strokes,
-          writingAreaWidth: canvasSize.width,
-          writingAreaHeight: canvasSize.height,
-        );
-        // 읽는 사이에 지웠거나 다음 문제로 넘어갔으면 앞 문제의 글씨입니다.
-        if (!mounted || preview == null || revision != _controller.clearRevision) return;
-        _controller.updateRecognitionPreview(preview.text);
-      } catch (_) {
-        if (!mounted || _typing) return;
-        _toggleTyping();
-        setState(() => _inkNotice = '손글씨 인식을 준비하지 못했어요');
-      }
-    });
-  }
-
-  void _toggleTyping() {
-    setState(() {
-      _typing = !_typing;
-      _inkNotice = null;
-    });
-    _recognitionDebounce?.cancel();
-    _fallbackController.clear();
-    _controller
-      ..updateManualFallback('')
-      ..clearInk();
+    _ink.write(strokes, canvasSize);
   }
 
   Future<void> _submit() async {
     final accepted = await _controller.submitCurrentProblem();
     if (!accepted || !mounted) return;
-    _inkNotice = null;
-    _fallbackController.clear();
     unawaited(HapticFeedback.selectionClick());
   }
 
@@ -184,6 +159,20 @@ class _RankedRunPageState extends State<RankedRunPage> {
   Widget _buildPhase(BuildContext context) {
     switch (_controller.phase) {
       case RankedPhase.idle:
+        return _ink.hasFailed
+            ? _buildFailed(
+                context,
+                title: '손글씨를 준비하지 못했어요',
+                body: '글씨를 읽는 파일을 받지 못했어요. 인터넷을 확인해 주세요.',
+                onRetry: _open,
+              )
+            : const _RankedMessage(
+                key: ValueKey<String>('pen'),
+                mood: MascotMood.happy,
+                title: '손글씨 준비 중',
+                body: '글씨를 읽는 파일을 확인하고 있어요. 처음 한 번만 받아요.',
+                busy: true,
+              );
       case RankedPhase.preparing:
         return const _RankedMessage(
           key: ValueKey<String>('preparing'),
@@ -201,7 +190,12 @@ class _RankedRunPageState extends State<RankedRunPage> {
           busy: true,
         );
       case RankedPhase.failed:
-        return _buildFailed(context);
+        return _buildFailed(
+          context,
+          title: '기록하지 못했어요',
+          body: _controller.errorMessage,
+          onRetry: () => _controller.start(level: widget.level),
+        );
       case RankedPhase.playing:
         return _buildPlaying(context);
       case RankedPhase.done:
@@ -211,15 +205,20 @@ class _RankedRunPageState extends State<RankedRunPage> {
 
   // ------------------------------------------------------------------ 실패
 
-  Widget _buildFailed(BuildContext context) {
+  Widget _buildFailed(
+    BuildContext context, {
+    required String title,
+    required String body,
+    required VoidCallback onRetry,
+  }) {
     return _RankedMessage(
       key: const ValueKey<String>('failed'),
       mood: MascotMood.sleepy,
-      title: '기록하지 못했어요',
-      body: _controller.errorMessage,
+      title: title,
+      body: body,
       actions: <Widget>[
         FilledButton(
-          onPressed: () => _controller.start(level: widget.level),
+          onPressed: onRetry,
           style: FilledButton.styleFrom(backgroundColor: _accent, foregroundColor: Colors.white),
           child: const Text('다시 시도하기'),
         ),
@@ -254,11 +253,9 @@ class _RankedRunPageState extends State<RankedRunPage> {
       ),
       onClose: _confirmGiveUp,
       prompt: _controller.currentProblem?.prompt ?? '-',
-      answer: _controller.recognizedText.isNotEmpty
-          ? _controller.recognizedText
-          : _controller.manualFallback,
+      answer: _controller.recognizedText,
       feedback: _buildFeedback(),
-      notice: _inkNotice,
+      notice: _ink.notice,
       combo: _controller.localCombo,
       clearRevision: _controller.clearRevision,
       undoRevision: _undoRevision,
@@ -266,10 +263,6 @@ class _RankedRunPageState extends State<RankedRunPage> {
       onInkChanged: _handleInkChanged,
       onUndo: () => setState(() => _undoRevision++),
       onClear: _controller.clearInk,
-      typing: _typing,
-      onToggleTyping: _toggleTyping,
-      textController: _fallbackController,
-      onTextChanged: _controller.updateManualFallback,
       submitLabel: answered == total - 1 ? '제출하기' : '다음 문제',
       onSubmit: _submit,
     );

@@ -25,6 +25,8 @@ class StartStage extends StatelessWidget {
     required this.onSelected,
     required this.goal,
     required this.onStart,
+    this.waiting = false,
+    this.penFailed = false,
     this.startKey,
     this.mood = MascotMood.happy,
     super.key,
@@ -40,11 +42,18 @@ class StartStage extends StatelessWidget {
   /// 금색 알약에 넣을 한 마디(최고 기록, 첫 기록 만들기 등).
   final String goal;
   final VoidCallback onStart;
+
+  /// 시작을 눌렀지만 손글씨 인식기를 아직 기다리는 중인지. 켜지면 버튼이 잠깁니다.
+  final bool waiting;
+
+  /// 인식기를 받지 못했는지. 난이도 설명 자리에 이유를 적고 버튼이 다시 시도로 바뀝니다.
+  final bool penFailed;
   final Key? startKey;
   final MascotMood mood;
 
   @override
   Widget build(BuildContext context) {
+    final failed = penFailed && !waiting;
     return StagePanel(
       mood: StageMood.rays,
       child: LayoutBuilder(
@@ -79,12 +88,12 @@ class StartStage extends StatelessWidget {
                       ),
                       const SizedBox(height: AppSpacing.xs),
                       Text(
-                        options[selectedIndex].detail,
+                        failed ? '손글씨 파일을 못 받았어요.\n인터넷을 확인해 주세요.' : options[selectedIndex].detail,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: Color(0xE6FFFFFF),
+                          color: failed ? StageColors.goldLine : const Color(0xE6FFFFFF),
                         ),
                       ),
                       const SizedBox(height: AppSpacing.sm),
@@ -97,10 +106,12 @@ class StartStage extends StatelessWidget {
                       constraints: const BoxConstraints(maxWidth: 360),
                       child: BigButton(
                         tapKey: startKey,
-                        label: '시작하기',
-                        icon: Icons.play_arrow_rounded,
+                        label: waiting ? '손글씨 준비 중' : (failed ? '다시 시도하기' : '시작하기'),
+                        icon: waiting
+                            ? Icons.hourglass_top_rounded
+                            : (failed ? Icons.replay_rounded : Icons.play_arrow_rounded),
                         height: 66,
-                        onTap: onStart,
+                        onTap: waiting ? null : onStart,
                       ),
                     ),
                   ),

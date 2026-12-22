@@ -8,6 +8,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/paper_backdrop.dart';
 import '../../../core/widgets/pencil_doodles.dart';
 import '../../ink/application/digital_ink_service.dart';
+import '../../ink/application/ink_reader.dart';
 import '../../ink/domain/ink_models.dart';
 import '../../profile/domain/player_profile.dart';
 import '../../profile/domain/profile_catalog.dart';
@@ -56,11 +57,15 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
     onRoundFinished: _handleRoundFinished,
   );
   late final PracticeRecordStore _recordStore = widget.recordStore ?? DevicePracticeRecordStore();
-  late final DigitalInkService _digitalInkService =
-      widget.digitalInkService ?? DigitalInkService(languageCode: 'ko');
-  final TextEditingController _fallbackController = TextEditingController();
+  late final InkReader _ink = InkReader(
+    service: widget.digitalInkService,
+    revision: () => _controller.clearRevision,
+    onRead: (text) {
+      _controller.updateRecognitionPreview(text);
+      _scheduleAutoSubmit();
+    },
+  );
 
-  Timer? _recognitionDebounce;
   Timer? _countdownTimer;
   Timer? _autoSubmitTimer;
 
@@ -74,12 +79,6 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
   /// 되돌리기를 누른 횟수. 캔버스는 이 값이 바뀔 때 마지막 획을 지웁니다.
   int _undoRevision = 0;
 
-  /// 쓰는 칸 대신 키보드 입력 칸을 보여 줄지.
-  bool _typing = false;
-
-  /// 손글씨 인식이 안 될 때의 안내. 답을 한 번 내면 사라집니다.
-  String? _inkNotice;
-
   /// 3-2-1 카운트다운. null이면 표시하지 않습니다.
   int? _countdown;
 
@@ -89,7 +88,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(_warmupModel());
+    unawaited(_ink.prepare());
     unawaited(_loadBests());
   }
 
@@ -117,44 +116,23 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
     }
   }
 
-  Future<void> _warmupModel() async {
-    try {
-      await _digitalInkService.ensureModelDownloaded();
-    } catch (_) {
-      _fallBackToTyping();
+  /// 답을 손글씨로만 내므로, 인식기가 준비된 뒤에 셉니다.
+  Future<void> _begin() async {
+    if (!_ink.isReady) {
+      final ready = await _ink.awaitReady();
+      if (!mounted || !ready) return;
+      // 기다리는 사이에 다른 화면을 열었으면 뒤에서 판이 시작되지 않게 합니다.
+      if (ModalRoute.of(context)?.isCurrent == false) return;
     }
-  }
-
-  /// 손글씨를 읽을 수 없으면 키보드 입력으로 바꿔 판이 멈추지 않게 합니다.
-  void _fallBackToTyping() {
-    if (!mounted || _typing) return;
-    _toggleTyping();
-    setState(() => _inkNotice = '손글씨 인식을 준비하지 못했어요');
-  }
-
-  void _toggleTyping() {
-    setState(() {
-      _typing = !_typing;
-      _inkNotice = null;
-    });
-    _autoSubmitTimer?.cancel();
-    _recognitionDebounce?.cancel();
-    _fallbackController.clear();
-    _controller
-      ..updateManualFallback('')
-      ..clearInk();
-    // 처음에 모델을 못 받았더라도, 펜으로 돌아오면 다시 받아 봅니다.
-    if (!_typing) unawaited(_warmupModel());
+    _startCountdown();
   }
 
   @override
   void dispose() {
-    _recognitionDebounce?.cancel();
     _countdownTimer?.cancel();
     _autoSubmitTimer?.cancel();
-    _fallbackController.dispose();
+    _ink.dispose();
     _controller.dispose();
-    unawaited(_digitalInkService.dispose());
     super.dispose();
   }
 
@@ -162,35 +140,13 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
 
   String get _goal => _bestScore > 0 ? '최고 ${formatThousands(_bestScore)}점' : '첫 기록 만들기';
 
-  Future<void> _handleInkChanged(List<InkStrokeData> strokes, Size canvasSize) async {
+  void _handleInkChanged(List<InkStrokeData> strokes, Size canvasSize) {
     final pointCount = strokes.fold<int>(0, (sum, stroke) => sum + stroke.points.length);
     _controller.updateInkMetrics(
       InkMetrics(strokeCount: strokes.length, pointCount: pointCount),
     );
 
-    _recognitionDebounce?.cancel();
-    if (strokes.isEmpty) {
-      _controller.updateRecognitionPreview('');
-      return;
-    }
-    final revision = _controller.clearRevision;
-    _recognitionDebounce = Timer(const Duration(milliseconds: 90), () async {
-      // Optimization: 손글씨 인식을 획마다 바로 부르면 플러그인 채널이 밀리므로
-      // 짧은 debounce로 마지막 입력만 넘깁니다.
-      try {
-        final preview = await _digitalInkService.recognize(
-          strokes,
-          writingAreaWidth: canvasSize.width,
-          writingAreaHeight: canvasSize.height,
-        );
-        // 읽는 사이에 지웠거나 다음 문제로 넘어갔으면 앞 문제의 글씨입니다.
-        if (!mounted || preview == null || revision != _controller.clearRevision) return;
-        _controller.updateRecognitionPreview(preview.text);
-        _scheduleAutoSubmit();
-      } catch (_) {
-        _fallBackToTyping();
-      }
-    });
+    _ink.write(strokes, canvasSize);
   }
 
   /// 쓴 답이 정답과 같으면 버튼을 누르지 않아도 잠시 뒤 넘어갑니다.
@@ -206,16 +162,9 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
     });
   }
 
-  void _handleManualChanged(String value) {
-    _controller.updateManualFallback(value);
-    _scheduleAutoSubmit();
-  }
-
   void _passCurrentProblem() {
     _autoSubmitTimer?.cancel();
     if (!_controller.passCurrentProblem()) return;
-    _inkNotice = null;
-    _fallbackController.clear();
     unawaited(HapticFeedback.lightImpact());
   }
 
@@ -229,7 +178,6 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
       if (next <= 0) {
         timer.cancel();
         setState(() => _countdown = null);
-        _fallbackController.clear();
         _controller.startRound(mode: _controller.gameMode);
         return;
       }
@@ -243,8 +191,6 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
     final submitted = _controller.submitCurrentProblem();
     if (!submitted) return;
 
-    _inkNotice = null;
-    _fallbackController.clear();
     if (_controller.lastAttemptCorrect == true) {
       unawaited(HapticFeedback.mediumImpact());
     } else {
@@ -253,7 +199,6 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
   }
 
   void _restart() {
-    _fallbackController.clear();
     _controller.restart();
   }
 
@@ -281,7 +226,6 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
   void _quitToReady() {
     _countdownTimer?.cancel();
     _autoSubmitTimer?.cancel();
-    _fallbackController.clear();
     setState(() => _countdown = null);
     _controller.returnToReady();
   }
@@ -292,7 +236,7 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
       body: PaperBackdrop(
         child: SafeArea(
           child: AnimatedBuilder(
-            animation: _controller,
+            animation: Listenable.merge(<Listenable>[_controller, _ink]),
             builder: (context, _) {
               return Center(
                 child: ConstrainedBox(
@@ -361,7 +305,9 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
                 _controller.setGameMode(GameModeConfig.all[index].mode);
               },
               goal: _goal,
-              onStart: _startCountdown,
+              waiting: _ink.isWaiting,
+              penFailed: _ink.hasFailed,
+              onStart: () => unawaited(_begin()),
             ),
           ),
           const SizedBox(height: 16),
@@ -450,24 +396,18 @@ class _BrainTrainingPageState extends State<BrainTrainingPage> {
       ),
       onClose: _quitToReady,
       prompt: _controller.currentProblem?.prompt ?? '-',
-      answer: _controller.recognizedText.isNotEmpty
-          ? _controller.recognizedText
-          : _controller.manualFallback,
+      answer: _controller.recognizedText,
       matched: _controller.inputMatchesAnswer,
       feedback: _buildFeedback(),
       combo: _controller.currentCombo,
       fireMultiplier: _controller.nextBonusMultiplier,
-      notice: _inkNotice,
+      notice: _ink.notice,
       clearRevision: _controller.clearRevision,
       undoRevision: _undoRevision,
       hasInk: _controller.currentInkMetrics.strokeCount > 0,
       onInkChanged: _handleInkChanged,
       onUndo: () => setState(() => _undoRevision++),
       onClear: _controller.clearInk,
-      typing: _typing,
-      onToggleTyping: _toggleTyping,
-      textController: _fallbackController,
-      onTextChanged: _handleManualChanged,
       passCaption: '-${PracticeRules.passPenaltyMs ~/ 1000}초',
       onPass: _passCurrentProblem,
       submitLabel: '정답 확인',
@@ -743,8 +683,8 @@ class _RulesSheet extends StatelessWidget {
       children: <Widget>[
         Text('규칙', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: AppSpacing.xs),
+        const NoteLine(text: '답은 모두 손글씨로 써요. 맞으면 바로 넘어가요.'),
         const NoteLine(text: '정답을 맞힐 때마다 시간이 돌아와요. 0이 되면 끝!'),
-        const NoteLine(text: '맞게 쓰면 버튼을 누르지 않아도 바로 넘어가요.'),
         const NoteLine(text: '5연속부터 불꽃! 돌아오는 시간이 늘어나요.'),
         const NoteLine(text: '막히면 넘기기. 대신 2초가 줄어요.'),
       ],
